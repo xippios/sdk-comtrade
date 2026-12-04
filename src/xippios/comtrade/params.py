@@ -768,7 +768,9 @@ def validate_get(
     from 1 to ``RECORD_LIMIT``. ``period`` takes at most ``MAX_PERIODS`` periods, one call's,
     and with ``series``, ``get_data``'s, up to ``SERIES.value``, sent in calls of
     ``MAX_PERIODS``: past one call, an ``aggregate_by`` that names ``period`` and a
-    ``max_records`` are refused, since each would act on every call apart. Values are never
+    ``max_records`` are refused, since each would act on every call apart. With ``series`` a
+    period listed twice is refused first, in a list of any length, ``"2023"`` and ``2023``
+    being one period, since in two calls it would come back twice. Values are never
     rewritten. The checks run in the order of the arguments and the first problem ends them.
 
     Returns:
