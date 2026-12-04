@@ -5010,3 +5010,18 @@ def test_the_periods_without_a_row_are_named_in_a_note(
     ]
     assert (zero.call_count, counted.call_count, fetched.call_count) == (1, 1, 1)
     assert len(respx_mock.calls) == 3
+
+
+def test_get_data_refuses_a_period_listed_twice_before_any_call(
+    respx_mock: respx.MockRouter,
+) -> None:
+    """Past 12 periods a period listed twice can fall into two calls, whose rows ``get_data``
+    joins, so it would come back twice and count twice toward 100,000: ``get_data`` refuses
+    it before any request, naming it, past 12 periods and within 12 alike, a year given as
+    text and as a number being one period. ``count_data`` sends a list as given, in one call
+    (https://github.com/xippios/sdk-comtrade/pull/96, finding 1)."""
+    past_12 = _refused(respx_mock, period=[*FOURTEEN_YEARS[:12], "2010"])
+    assert past_12 == "period '2010' is listed twice. Nothing was sent. Ask for each period once."
+    within_12 = _refused(respx_mock, period=["2022", "2023", 2023])
+    assert within_12 == "period 2023 is listed twice. Nothing was sent. Ask for each period once."
+    assert validate_get("C", "A", "HS", period=["2023", "2023"])["period"] == ["2023", "2023"]
