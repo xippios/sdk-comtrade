@@ -93,29 +93,42 @@ def test_the_keyed_recordings_go_first_then_the_keyless_ones() -> None:
     assert values.REQUESTS[-1].case == "every_reporter_every_period"
 
 
-def recorded_requests() -> set[tuple[str, tuple[tuple[str, str], ...]]]:
+Sent = tuple[str, tuple[tuple[str, str], ...]]
+"""A request's path and its sorted query."""
+
+
+def sent_by(path: Path) -> Sent:
+    """The path and query of the request that the recording at ``path`` sent."""
+    url = httpx.URL(json.loads(path.read_text("utf-8"))["request"]["url"])
+    return url.path, tuple(sorted(url.params.multi_items()))
+
+
+def recorded_requests(besides: set[Path]) -> set[Sent]:
     """The path and query of every request that a recording under ``tests/fixtures/``
-    answers: an HTTP 429, upstream's refusal of the pace, answers none."""
-    found = set()
-    for path in FIXTURES.rglob("*.json"):
-        recorded = json.loads(path.read_text("utf-8"))
-        if recorded["response"]["status"] == 429:
-            continue
-        url = httpx.URL(recorded["request"]["url"])
-        found.add((url.path, tuple(sorted(url.params.multi_items()))))
-    return found
+    answers, but those at ``besides``: an HTTP 429, upstream's refusal of the pace, answers
+    none."""
+    return {
+        sent_by(path)
+        for path in FIXTURES.rglob("*.json")
+        if path not in besides and json.loads(path.read_text("utf-8"))["response"]["status"] != 429
+    }
 
 
 def test_no_request_asks_again_what_a_recording_answers() -> None:
-    """Each request has a fixture of its own, which no committed recording holds, and none
-    repeats the request of a recording, the answers of the run that stopped at ``H0`` among
-    them, but ``recent``, tried again on purpose, and ``H1``, whose request drew HTTP 429: so a
-    fixture the run keeps is copied to ``tests/fixtures/`` without replacing one."""
+    """Each request has a fixture of its own, which holds that request's answer where it is
+    committed, the run's own, and none repeats the request of another recording, the answers
+    of the runs that stopped at ``H0`` among them, but ``recent``, tried again on purpose, and
+    ``H1``, whose request drew HTTP 429: so a fixture the run keeps is copied to
+    ``tests/fixtures/`` without replacing one."""
     targets = [(request.wrapper, request.case) for request in values.REQUESTS]
     assert len(set(targets)) == len(targets)
-    for wrapper, case in targets:
-        assert not fixture_path(FIXTURES, wrapper, case).exists(), f"{wrapper}/{case}"
-    recorded = recorded_requests()
+    own = set()
+    for request in values.REQUESTS:
+        path = fixture_path(FIXTURES, request.wrapper, request.case)
+        if path.exists():
+            assert sent_by(path) == (request.path, tuple(sorted(request.params.items())))
+            own.add(path)
+    recorded = recorded_requests(own)
     repeated = {
         request.case
         for request in values.REQUESTS
