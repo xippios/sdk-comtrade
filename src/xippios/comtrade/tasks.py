@@ -276,12 +276,13 @@ async def count_data_async(
         type_code: ``"C"`` goods or ``"S"`` services.
         freq_code: ``"A"`` annual or ``"M"`` monthly.
         cl_code: Product classification: ``"HS"`` (all HS editions as reported; prefer
-            it), an edition ``"H0"`` to ``"H5"``, SITC ``"SS"``, ``"S1"`` to ``"S4"``, BEC
+            it), an edition ``"H1"`` to ``"H5"``, SITC ``"SS"``, ``"S1"`` to ``"S4"``, BEC
             ``"B4"``, ``"B5"``, for services EBOPS ``"EB"``, ``"EB02"``, ``"EB10"``,
             ``"EB10S"``; also ``"BE"`` and ``"TM"``, which the spec lists and upstream
-            accepts. ``"H6"`` is refused before the call, since upstream answered it with
-            HTTP 500 on every recorded try: ask for ``"HS"``, whose rows carry the edition
-            the reporter used, e.g. ``classification_code`` ``"H6"`` for Switzerland 2023.
+            accepts. ``"H0"`` and ``"H6"`` are refused before the call, since upstream
+            answered them with HTTP 500 on every recorded try: ask for ``"HS"``, whose rows
+            carry the edition the reporter used, e.g. ``classification_code`` ``"H6"`` for
+            Switzerland 2023.
         reporter_code: Reporting areas as UN Comtrade's numeric codes, one or a list, e.g.
             ``"757"`` Switzerland, ``842`` USA, ``"276"`` Germany, ``"156"`` China,
             ``[757, 842]``, as ``list_reporters`` lists them. Some differ from ISO numeric
@@ -399,12 +400,13 @@ async def get_data_async(
         type_code: ``"C"`` goods or ``"S"`` services.
         freq_code: ``"A"`` annual or ``"M"`` monthly.
         cl_code: Product classification: ``"HS"`` (all HS editions as reported; prefer
-            it), an edition ``"H0"`` to ``"H5"``, SITC ``"SS"``, ``"S1"`` to ``"S4"``, BEC
+            it), an edition ``"H1"`` to ``"H5"``, SITC ``"SS"``, ``"S1"`` to ``"S4"``, BEC
             ``"B4"``, ``"B5"``, for services EBOPS ``"EB"``, ``"EB02"``, ``"EB10"``,
             ``"EB10S"``; also ``"BE"`` and ``"TM"``, which the spec lists and upstream
-            accepts. ``"H6"`` is refused before the call, since upstream answered it with
-            HTTP 500 on every recorded try: ask for ``"HS"``, whose rows carry the edition
-            the reporter used, e.g. ``classification_code`` ``"H6"`` for Switzerland 2023.
+            accepts. ``"H0"`` and ``"H6"`` are refused before the call, since upstream
+            answered them with HTTP 500 on every recorded try: ask for ``"HS"``, whose rows
+            carry the edition the reporter used, e.g. ``classification_code`` ``"H6"`` for
+            Switzerland 2023.
         reporter_code: Reporting areas as UN Comtrade's numeric codes, one or a list, e.g.
             ``"757"`` Switzerland, ``842`` USA, ``"276"`` Germany, ``"156"`` China,
             ``[757, 842]``, as ``list_reporters`` lists them. Some differ from ISO numeric

@@ -220,12 +220,14 @@ no row"), so ``validate_get`` refuses them; a validator without its own recordin
 none.
 """
 
-UNANSWERED_CL_CODES: Mapping[str, str] = {"H6": "HS"}
+UNANSWERED_CL_CODES: Mapping[str, str] = {"H6": "HS", "H0": "HS"}
 """The classifications that ``data/v1/get`` answers with HTTP 500, each with the one to ask
-instead, refused before the call by ``count_data`` and ``get_data``
-(https://github.com/xippios/sdk-comtrade/issues/28): ``H6`` answered HTTP 500 to every try
-(``docs/upstream/OBSERVED.md``, "The classification ``H6`` answers HTTP 500"), while the rows
-of ``HS`` name ``H6`` where a reporter used it.
+instead, refused before the call by ``count_data`` and ``get_data``: ``H6`` answered HTTP 500
+to every try (https://github.com/xippios/sdk-comtrade/issues/28; ``docs/upstream/OBSERVED.md``,
+"The classification ``H6`` answers HTTP 500"), while the rows of ``HS`` name ``H6`` where a
+reporter used it, and ``H0`` answered HTTP 500 for one reporter as for every reporter
+(https://github.com/xippios/sdk-comtrade/issues/29; "``H0`` answers HTTP 500 for one reporter
+too").
 """
 
 UNANSWERED_PERIODS: tuple[str, ...] = ()

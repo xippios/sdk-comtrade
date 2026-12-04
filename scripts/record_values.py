@@ -5,15 +5,16 @@ variants that no recording covers. One run asks each once and keeps its answer a
 ``REQUESTS`` in this order, none of them a request that a recording under ``tests/fixtures/``
 answers already:
 
-- 21 with the key on the classifications and flows that count 0 so far
-  (https://github.com/xippios/sdk-comtrade/issues/29): fourteen counts of ``data/v1/get``,
+- 20 with the key on the classifications and flows that count 0 so far
+  (https://github.com/xippios/sdk-comtrade/issues/29): thirteen counts of ``data/v1/get``,
   then ``BE4``, ``BE5`` and ``EBSDMX`` on both Tools and ``BE5`` on ``getDa``. Each count
   names its reporters, since the count of ``H0`` over every reporter answered HTTP 500. An
   HS edition or a SITC revision is counted for one reporter in a year it reported in that
   edition or revision, as ``EDITIONS`` gives each with its reason; a value that no recording
   ties to a reporter, ``BE``, ``EB``, ``EB10S``, ``MIF`` and ``XIF``, for the four reporters
   of ``FOUR_REPORTERS`` in 2020. A count of rows proves the value, and a count of 0 leaves it
-  unproven, as a count of 0 over every reporter would;
+  unproven, as a count of 0 over every reporter would. ``H0`` is not counted again: it
+  answered HTTP 500 for one reporter as for every reporter, and the package refuses it;
 - then 4 with the key: ``flowCode=M`` on ``getBilateralData`` and ``getTradeBalance`` with
   ``aggregateBy``, with ``breakdownMode=plus`` and without ``includeDesc``
   (https://github.com/xippios/sdk-comtrade/issues/30);
@@ -22,13 +23,17 @@ answers already:
   (https://github.com/xippios/sdk-comtrade/issues/28), and last neither ``reporterCode`` nor
   ``period`` (https://github.com/xippios/sdk-comtrade/issues/75).
 
-That is ``LIMIT``, 29 requests: ``KEYED``, 25, with the key in ``COMTRADE_API_KEY``, which
+That is ``LIMIT``, 28 requests: ``KEYED``, 24, with the key in ``COMTRADE_API_KEY``, which
 the run checks by name before it starts and never reads, and ``KEYLESS``, 4, without it.
-Each is sent by core's ``send_once`` through this package's client, its pace of one request
-every 1.5 s and its quota policy: once, never retried, never answered from the cache and
-never stored in it (sdk-core ADR-0066, decision 3). So a run makes at most 29 attempts, 25
-of them keyed. Each query is built as the package's wrappers build it, by their
-``UPSTREAM_NAMES``.
+Each is sent by core's ``send_once`` through this package's client and its quota policy:
+once, never retried, never answered from the cache and never stored in it (sdk-core
+ADR-0066, decision 3). So a run makes at most 28 attempts, 24 of them keyed. Each query is
+built as the package's wrappers build it, by their ``UPSTREAM_NAMES``.
+
+The client spaces the starts of its requests 1.5 s apart, which leaves a request that
+follows a slow answer closer to it: an HTTP 429 was stored 0.26 s after the slow HTTP 500
+before it. So the run also waits ``PACE``, the client's 1.5 s, after each answer before it
+sends the next request.
 
 ``--keep DIR`` runs it once: each answer is written to DIR as it arrives, as the fixture
 ``<wrapper>/<case>.json`` that core's ``write_fixture`` lays out, so that a fixture the
@@ -50,6 +55,7 @@ import argparse
 import dataclasses
 import os
 import sys
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -58,7 +64,7 @@ import httpx
 from xippios.core import XippiosError
 from xippios.core.testing import fixture_from_response, fixture_path, send_once, write_fixture
 
-from xippios.comtrade._client import API_KEY_ENV, BASE_URL, client
+from xippios.comtrade._client import API_KEY_ENV, BASE_URL, RATE_LIMIT, client
 from xippios.comtrade.api._query import upstream_query
 from xippios.comtrade.api.get import ENDPOINT as GET
 from xippios.comtrade.api.get import UPSTREAM_NAMES as GET_NAMES
@@ -80,8 +86,8 @@ class Request:
         issue: The public issue of sdk-comtrade whose question the answer settles, e.g. 29.
         wrapper: The fixture's directory, its operation's wrapper (conventions §10), e.g.
             ``"get"``.
-        case: The fixture's name, e.g. ``"count_cl_code_h0_ch_1995"``.
-        path: The request's path, e.g. ``"/data/v1/get/C/A/H0"``.
+        case: The fixture's name, e.g. ``"count_cl_code_h1_ch_2000"``.
+        path: The request's path, e.g. ``"/data/v1/get/C/A/H1"``.
         params: Its query, in upstream's spelling and order.
         keyed: Whether the key is sent; the public operations go without it.
         settles: What its answer settles.
@@ -145,11 +151,9 @@ TOOLS_CH_US = {"reporter_code": "757", "period": "2023", "partner_code": "842"}
 """Switzerland and the USA in 2023, the query of the recorded ``getBilateralData`` answers."""
 
 EDITIONS = (
-    ("H0", "757", "ch", "1995",
-     "Switzerland's dataset of 1995, the last year of HS 1992 before HS 1996, by the editions "
-     "it reported from their first year in 2012, 2017 and 2022"),
     ("H1", "757", "ch", "2000",
-     "Switzerland's dataset of 2000, a year of HS 1996 before HS 2002, by the same reading"),
+     "Switzerland's dataset of 2000, a year of HS 1996 before HS 2002, by the editions it "
+     "reported from their first year in 2012, 2017 and 2022"),
     ("H2", "368", "iq", "2023",
      "Iraq's dataset of 2023, which getDa names H2 (tests/fixtures/get_da/all_reporters_2023)"),
     ("H3", "757", "ch", "2010",
@@ -166,7 +170,8 @@ EDITIONS = (
 )  # fmt: skip
 """The HS editions and SITC revisions counted 0 for Switzerland's 2023, each with one reporter
 and a year it reported in that edition or revision, and the reason: its classification code,
-the reporter's code, the fixture's word for it, the year, and why it holds rows."""
+the reporter's code, the fixture's word for it, the year, and why it holds rows. ``H0`` is
+not among them: it answered HTTP 500 for Switzerland's 1995 as for every reporter."""
 
 FOUR_REPORTERS = "757,842,276,156"
 """Switzerland, the USA, Germany and China: the reporters of a count of a value that no
@@ -269,14 +274,18 @@ REQUESTS: tuple[Request, ...] = (
 """Each request of a run, in the order it is sent: #29's checks, #30's keyed recordings, then
 the keyless ones, the answer of every reporter and every period last."""
 
-LIMIT = 29
+LIMIT = 28
 """The most requests a run sends, each once: ``REQUESTS``."""
 
-KEYED = 25
-"""The requests that send the key: #29's 21 and #30's 4."""
+KEYED = 24
+"""The requests that send the key: #29's 20 and #30's 4."""
 
 KEYLESS = 4
 """The requests of the public operation, without the key."""
+
+PACE = 60 / RATE_LIMIT.per_minute
+"""The seconds the run waits after an answer before its next request: the client's 1.5 s,
+which its limiter counts from the start of the request before."""
 
 
 class Stop(Exception):
@@ -365,18 +374,21 @@ class Run:
         directory: Where each answer is written as it arrives.
         sent: The requests sent so far.
         keyed: The requests sent so far with the key.
+        answered: When the last answer came back, by ``time.monotonic``, or ``None``.
     """
 
     def __init__(self, directory: Path) -> None:
         self.directory = directory
         self.sent = 0
         self.keyed = 0
+        self.answered: float | None = None
 
     def send(self, request: Request) -> Outcome:
         """Send ``request`` once, keep its answer as its fixture, and read it.
 
-        The limit is checked before the request, and the answer is kept before it is read,
-        so that one the run stops at stays on disk.
+        The limit is checked before the request, which waits ``PACE`` after the answer before
+        it, and the answer is kept before it is read, so that one the run stops at stays on
+        disk.
 
         Raises:
             Stop: The limit is reached, or the answer ends the run.
@@ -388,9 +400,14 @@ class Run:
         if self.sent >= LIMIT:
             raise Stop(f"the limit of {LIMIT} requests, {self.sent} sent")
         keyless: dict[str, Any] = {} if request.keyed else {"auth": None}
+        if self.answered is not None:
+            time.sleep(max(0.0, self.answered + PACE - time.monotonic()))
         self.sent += 1
         self.keyed += request.keyed
-        response = send_once(client, request.path, params=request.params, **keyless)
+        try:
+            response = send_once(client, request.path, params=request.params, **keyless)
+        finally:
+            self.answered = time.monotonic()
         target = fixture_path(self.directory, request.wrapper, request.case)
         kept = write_fixture(fixture_from_response(response), target)
         outcome = outcome_of(response)

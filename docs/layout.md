@@ -49,8 +49,9 @@ src/xippios/comtrade/
                    TradeDataItems and ListofReferences; the package holds no enums.py
 scripts/
   record_values.py what upstream answers to the values the package accepts: each request
-                   sent once through the package's client, never retried, its cap in the
-                   code, each answer kept as a recording with a row of its manifest
+                   sent once through the package's client, never retried, PACE after the
+                   answer before it, its cap in the code, each answer kept as a recording
+                   with a row of its manifest
 tests/
   fixtures/        recorded exchanges, <wrapper>/<case>.json, one directory per wrapper and
                    reference/ for the reference files, never hand-written
@@ -68,7 +69,7 @@ tests/
                    its order, its queries in each wrapper's spelling, none a recording's,
                    its stops on a 429, a 401, the quota's 403, a 5xx it does not probe and
                    a transport failure, and what it keeps of each answer, an empty one and
-                   a refusal among them
+                   a refusal among them; and its pace, against a slow server on this machine
   test_observed.py docs/upstream/OBSERVED.md as committed: each note's probe, operation
                    and sample, the dates of its samples, that the package's own text
                    dates no answer outside it, and that the copier answers name the

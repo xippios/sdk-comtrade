@@ -37,6 +37,17 @@ Probe: 2026-10-23, `data/v1/get` with `countOnly`; samples
 `tests/fixtures/get/count_period_malformed.json`, which carries both headers. The other calls
 of the three runs kept no answer.
 
+### A request 0.26 s after a slow answer draws HTTP 429
+
+The 1.5 s between the starts of two keyed calls does not keep the gateway's window when the
+first answer is slow. A count answered HTTP 500 after most of that time, and the next count,
+sent at its 1.5 s, drew HTTP 429 with the same body and `Retry-After: 1`: the two answers were
+stored 0.26 s apart.
+
+Probe: 2026-12-04, `data/v1/get` with `countOnly`; samples
+`tests/fixtures/get/count_cl_code_h0_ch_1995.json`, the slow answer, and
+`tests/fixtures/get/count_cl_code_h1_ch_2000_rate_limited.json`, the refusal.
+
 ### An unknown key: HTTP 401
 
 A key that the gateway does not know answers HTTP 401 with `{"statusCode": 401, "message":
@@ -168,8 +179,7 @@ Switzerland's 2023 exports to the World, `TOTAL`, count 32 rows in `SS`, `S4`, `
 and none in `H0` to `H5` and `S1` to `S3`: a classification that a reporter did not report in
 answers no row, and no refusal. Over every reporter, the exports to the World of 1995, the
 last year of `H0` before `H1`, counted in `H0` answered HTTP 500 with the body that `H6` is
-answered with; whether the classification or the breadth of the query drew it, the answer
-does not tell.
+answered with; the next note tells the classification from the breadth.
 
 Probe: 2026-10-23 and 2026-12-04, `data/v1/get` with `countOnly`; samples
 `tests/fixtures/get/count_cl_code_ss.json`, `tests/fixtures/get/count_cl_code_s4.json`,
@@ -177,6 +187,15 @@ Probe: 2026-10-23 and 2026-12-04, `data/v1/get` with `countOnly`; samples
 `tests/fixtures/get/count_cl_code_h0.json`, `tests/fixtures/get/count_cl_code_h5.json`,
 `tests/fixtures/get/count_cl_code_s1.json`, `tests/fixtures/get/count_cl_code_s3.json` and
 `tests/fixtures/get/count_cl_code_h0_1995.json`.
+
+### `H0` answers HTTP 500 for one reporter too
+
+Counted for Switzerland alone, its exports to the World of 1995 in `H0`, `TOTAL`, answered
+HTTP 500 with the body that the count over every reporter was answered with: the
+classification fails, not the breadth of the query.
+
+Probe: 2026-12-04, `data/v1/get` with `countOnly`; sample
+`tests/fixtures/get/count_cl_code_h0_ch_1995.json`.
 
 ### `BE`, `TM`, `MIF` and `XIF`: values of the spec that the reference files lack
 
