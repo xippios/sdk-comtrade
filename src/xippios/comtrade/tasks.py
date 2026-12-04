@@ -78,6 +78,8 @@ from xippios.comtrade.params import (
     PACKAGED_LISTS,
     Codes,
     TextCodes,
+    check_cmd_codes,
+    file_cmd_codes,
     joined,
     validate_bilateral_data,
     validate_classification_file,
@@ -144,6 +146,14 @@ MCP_CAPS: Mapping[str, ResultCap] = {
 REFERENCE = "files/v1/app/reference"
 """Where upstream serves the reference files; ``meta.endpoint`` of the list tasks."""
 
+NOTED_LISTS: frozenset[str] = frozenset({"freqCode"})
+"""The packaged lists whose ``list_codes`` answer carries the list's ``note`` in ``meta.notes``.
+
+``freqCode``'s note names the row ``Q`` of ``Frequency.json`` that the list leaves out, and
+the refusal of ``freq_code="Q"`` sends the caller to ``list_codes('freqCode')``
+(https://github.com/xippios/sdk-comtrade/issues/81).
+"""
+
 
 DATA_CODES: Mapping[str, PackagedCodes] = {
     "freq_code": FREQ_CODES,
@@ -166,6 +176,25 @@ COUNTED_NONE = "UN Comtrade counted no record for the query, so no data request 
 https://github.com/xippios/sdk-comtrade/issues/32; the empty list and its note answer no
 data (https://github.com/xippios/sdk-usda-esr/issues/88).
 """
+
+
+async def _check_cmd_codes(cl_code: str, cmd_code: TextCodes | None) -> None:
+    """Check the product codes of ``cmd_code`` against the classification file of ``cl_code``.
+
+    Only where a code needs the file (``params.file_cmd_codes``): it is fetched without the
+    key, as ``list_commodities`` fetches it, and the client's cache keeps it for the life of
+    the process. A task calls this after its validator, so that every refusal that needs no
+    request comes first and says that nothing was sent, and before its keyed call
+    (https://github.com/xippios/sdk-comtrade/issues/32).
+
+    Raises:
+        InvalidRequestError: A code the file lacks (``params.check_cmd_codes``).
+    """
+    codes = file_cmd_codes(cl_code, cmd_code)
+    if not codes:
+        return
+    fetched = await api.reference(f"{cl_code}.json", Commodity)
+    check_cmd_codes(cl_code, codes, {row.id: row.text for row in fetched.payload})
 
 
 def _meta(
@@ -209,10 +238,11 @@ async def count_data_async(
     most 100,000 records, so count first and split a larger query. A count of 0 means no
     data matches: an unreported period, a code that is not a reporter, a flow the
     reporter does not record. Every count costs one call of the key's daily quota (500
-    on a free key). Arguments are checked before the call, and the first problem is
+    on a free key). Arguments are checked before the keyed call, and the first problem is
     refused: an unknown reporter, partner, customs or transport code raises
     ``UnknownCode``, an ``InvalidRequestError`` naming the packaged list, its fetch date
-    and the closest code (756 names 757, Switzerland).
+    and the closest code (756 names 757, Switzerland), an unknown product code
+    ``InvalidRequestError`` naming the closest codes of its classification file.
 
     Args:
         type_code: ``"C"`` goods or ``"S"`` services.
@@ -241,8 +271,12 @@ async def count_data_async(
             ``"0901"`` or ``"090111"``, wildcards such as ``"27??"`` (every four-digit code
             under 27) or ``"27*"``. For services the classification files name ``"200"``
             (EB, EB02, EB10) or ``"S"`` (EB10S) as the total; recorded counts confirm
-            ``"200"`` on EB10 and EB02, where ``"TOTAL"`` counted 0 (EB10). A code
-            upstream does not have counts 0 too, so a 0 does not prove that a code exists.
+            ``"200"`` on EB10 and EB02, where ``"TOTAL"`` counted 0 (EB10). A code that
+            the classification file of ``cl_code`` lacks, or a wildcard that begins none of
+            its codes, raises ``InvalidRequestError`` with the closest codes before the
+            keyed call; the file is fetched once per process, without the key, and not for
+            ``"TOTAL"`` or ``"AG1"`` to ``"AG6"``. ``"BE"`` and ``"TM"`` have no file, so
+            their codes are checked by shape alone.
         flow_code: Trade flows, one or a list: ``"X"`` exports, ``"M"`` imports,
             ``"RX"`` re-exports, ``"RM"`` re-imports, also ``"DX"``, ``"FM"``, ``"MIP"``,
             ``"MOP"``, ``"XIP"``, ``"XOP"``, ``"MIF"``, ``"XIF"``; e.g. ``["M", "X"]``.
@@ -282,6 +316,7 @@ async def count_data_async(
         breakdown_mode=breakdown_mode,
         include_desc=include_desc,
     )
+    await _check_cmd_codes(cl_code, cmd_code)
     sent = joined(request)
     answer = await api.get_count_only(**sent)
     return Result(data=answer.payload.count, meta=_meta(request, answer.retrieved_at))
@@ -307,16 +342,16 @@ async def get_data_async(
 ) -> Result[list[TradeDataRecord]]:
     """Fetch UN Comtrade final trade data for one query, up to 100,000 records.
 
-    One call sends two requests, the count, as ``count_data``, then the data, each tried at
-    most 4 times, so at most 8: a count of 0 returns an empty list and a note without the
-    data request, and a count above 100,000 raises ``QueryTooLarge`` with the count before
-    any data is fetched, since upstream would cut the answer at 100,000 rows without saying
-    so. ``meta.total`` is the count. Each row carries every field of upstream's
+    One call sends two keyed requests, the count, as ``count_data``, then the data, each
+    tried at most 4 times, so at most 8: a count of 0 returns an empty list and a note
+    without the data request, and a count above 100,000 raises ``QueryTooLarge`` with the
+    count before any data is fetched, since upstream would cut the answer at 100,000 rows
+    without saying so. ``meta.total`` is the count. Each row carries every field of upstream's
     ``TradeDataRecord`` under its snake_case name. Leaving out ``partner2_code``,
     ``customs_code`` and ``mot_code`` returns every breakdown; the row with
     ``partner2_code`` 0, ``customs_code`` ``"C00"`` and ``mot_code`` 0 is the total.
-    Arguments are checked before any call, and the first problem is refused: an unknown
-    reporter, partner, customs or transport code raises ``UnknownCode``, naming the
+    Arguments are checked before any keyed call, and the first problem is refused: an
+    unknown reporter, partner, customs or transport code raises ``UnknownCode``, naming the
     packaged list and the closest code.
 
     Args:
@@ -346,8 +381,12 @@ async def get_data_async(
             ``"0901"`` or ``"090111"``, wildcards such as ``"27??"`` (every four-digit code
             under 27) or ``"27*"``. For services the classification files name ``"200"``
             (EB, EB02, EB10) or ``"S"`` (EB10S) as the total; recorded counts confirm
-            ``"200"`` on EB10 and EB02, where ``"TOTAL"`` counted 0 (EB10). A code
-            upstream does not have counts 0 too, so a 0 does not prove that a code exists.
+            ``"200"`` on EB10 and EB02, where ``"TOTAL"`` counted 0 (EB10). A code that
+            the classification file of ``cl_code`` lacks, or a wildcard that begins none of
+            its codes, raises ``InvalidRequestError`` with the closest codes before the
+            keyed call; the file is fetched once per process, without the key, and not for
+            ``"TOTAL"`` or ``"AG1"`` to ``"AG6"``. ``"BE"`` and ``"TM"`` have no file, so
+            their codes are checked by shape alone.
         flow_code: Trade flows, one or a list: ``"X"`` exports, ``"M"`` imports,
             ``"RX"`` re-exports, ``"RM"`` re-imports, also ``"DX"``, ``"FM"``, ``"MIP"``,
             ``"MOP"``, ``"XIP"``, ``"XOP"``, ``"MIF"``, ``"XIF"``; e.g. ``["M", "X"]``.
@@ -389,6 +428,7 @@ async def get_data_async(
         breakdown_mode=breakdown_mode,
         include_desc=include_desc,
     )
+    await _check_cmd_codes(cl_code, cmd_code)
     sent = joined(request)
     reads: list[datetime] = []
 
@@ -554,9 +594,9 @@ async def get_trade_balance_async(
     spec defines as "X - M". A query nothing matches returns an empty list. ``meta.total``
     is upstream's ``count``. The query must name ``reporter_code`` or ``partner_code``, and
     ``cmd_code``: upstream offers no count to check a query's size before the call, so a
-    broader query is refused before it is sent. Arguments are checked before the call: an
-    unknown reporter, partner, customs or transport code raises ``UnknownCode``, naming the
-    packaged list and the closest code, another mistake ``InvalidRequestError``.
+    broader query is refused before it is sent. Arguments are checked before the keyed
+    call: an unknown reporter, partner, customs or transport code raises ``UnknownCode``,
+    naming the packaged list and the closest code, another mistake ``InvalidRequestError``.
 
     Args:
         type_code: ``"C"`` goods or ``"S"`` services.
@@ -585,7 +625,12 @@ async def get_trade_balance_async(
         cmd_code: Product codes of ``cl_code``, one or a list, as
             ``list_commodities(cl_code)`` lists them: ``"TOTAL"`` for all goods,
             ``"AG2"`` for every chapter, codes such as ``"27"``, ``"0901"`` or
-            ``"090111"``, wildcards such as ``"27??"``.
+            ``"090111"``, wildcards such as ``"27??"``. A code that the classification
+            file of ``cl_code`` lacks, or a wildcard that begins none of its codes, raises
+            ``InvalidRequestError`` with the closest codes before the keyed call; the file
+            is fetched once per process, without the key, and not for ``"TOTAL"`` or
+            ``"AG1"`` to ``"AG6"``. ``"BE"`` and ``"TM"`` have no file, so their codes are
+            checked by shape alone.
         customs_code: Customs procedures, one or a list: ``"C00"`` the total, ``"C01"``
             clearance for home use, ``"C03"`` outright exportation. Omit for every
             procedure, one row each.
@@ -622,6 +667,7 @@ async def get_trade_balance_async(
         breakdown_mode=breakdown_mode,
         include_desc=include_desc,
     )
+    await _check_cmd_codes(cl_code, cmd_code)
     answer = await api.get_trade_balance(**joined(request))
     meta = ResultMeta(
         source=SOURCE,
@@ -689,7 +735,12 @@ async def get_bilateral_data_async(
         cmd_code: Product codes of ``cl_code``, one or a list, as
             ``list_commodities(cl_code)`` lists them: ``"TOTAL"`` for all goods,
             ``"AG2"`` for every chapter, codes such as ``"27"``, ``"0901"`` or
-            ``"090111"``, wildcards such as ``"27??"``.
+            ``"090111"``, wildcards such as ``"27??"``. A code that the classification
+            file of ``cl_code`` lacks, or a wildcard that begins none of its codes, raises
+            ``InvalidRequestError`` with the closest codes before the keyed call; the file
+            is fetched once per process, without the key, and not for ``"TOTAL"`` or
+            ``"AG1"`` to ``"AG6"``. ``"BE"`` and ``"TM"`` have no file, so their codes are
+            checked by shape alone.
         flow_code: One trade flow, never a list: ``"X"`` exports or ``"M"`` imports;
             upstream refuses both in one call (``"M,X"``), so call once per flow.
         include_desc: Upstream's ``includeDesc``, sent on as given: the recorded answers
@@ -707,6 +758,7 @@ async def get_bilateral_data_async(
         flow_code=flow_code,
         include_desc=include_desc,
     )
+    await _check_cmd_codes(cl_code, cmd_code)
     answer = await api.get_bilateral_data(**joined(request))
     meta = ResultMeta(
         source=SOURCE,
@@ -910,7 +962,8 @@ async def list_codes_async(param: str) -> Result[list[CodeValue]]:
     ``None``. Each row holds the value under the parameter's name in snake_case
     (``flow_code``, ``qty_unit_code``) and upstream's words for it under upstream's names,
     as ``param`` says for each list; a value the package takes from the spec carries none.
-    At most 41 rows (``qtyUnitCode``).
+    At most 41 rows (``qtyUnitCode``). The answer for ``freqCode`` carries the list's note in
+    ``meta.notes``: ``Frequency.json`` also holds ``Q`` (Quarterly), which no task takes.
 
     Args:
         param: The parameter, as upstream names it: ``"flowCode"``, ``"customsCode"``,
@@ -929,7 +982,10 @@ async def list_codes_async(param: str) -> Result[list[CodeValue]]:
     request = validate_code_list(param)
     packaged = PackagedList.load(PACKAGE, param)
     rows: list[CodeValue] = list(packaged.parse(PACKAGED_LISTS[param], source=SOURCE))
-    return Result(data=rows, meta=packaged.meta(SOURCE, request=request))
+    meta = packaged.meta(SOURCE, request=request)
+    if param in NOTED_LISTS and packaged.note:
+        meta = meta.model_copy(update={"notes": [packaged.note]})
+    return Result(data=rows, meta=meta)
 
 
 async def list_classifications_async(*, category: str | None = None) -> Result[list[Reference]]:

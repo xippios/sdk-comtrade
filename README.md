@@ -50,7 +50,8 @@ public issue:
   first (https://github.com/xippios/sdk-comtrade/issues/72).
 
 What the package adds is the count before `get_data`, the check of each code against the
-packaged lists before a request and the names of the codes in `meta.names`. It fixes no
+packaged lists, and of each product code against its classification file, before a keyed
+request and the names of the codes in `meta.names`. It fixes no
 filter, ranks nothing and joins no series for the caller: the five tasks of 0.3.0 that did
 left in 0.4.0, and the query of each stays one `get_data` or `get_bilateral_data` call with
 the arguments that it fixed. What the package observed of UN Comtrade that its documentation
@@ -105,7 +106,12 @@ against that of `partnerAreas.json`, the others by shape. A code that its packag
 lacks raises `UnknownCode`, an `InvalidRequestError` naming the list, its fetch date and
 the closest codes (`756` names `757`, Switzerland; `C16` names `C15`, Relief
 consignments); any other problem raises `InvalidRequestError`. Each refusal before a
-request says that nothing was sent. Every answer names the codes it was called with and
+request says that nothing was sent. Once every argument passed, `cmd_code` is checked
+against the classification file of `cl_code`, the file that `list_commodities` lists,
+fetched without the key once per process: a code that the file lacks, or a wildcard that
+begins none of its codes, raises `InvalidRequestError` naming the closest codes and
+saying that the file alone was asked for. `TOTAL` and `AG1` to `AG6` read no file, and
+`BE` and `TM`, which have none, keep the check by shape. Every answer names the codes it was called with and
 the reporter, partner, flow, customs, transport, supply, unit and frequency codes of its
 rows in `meta.names`, by the packaged lists, so an answer without rows names what the
 call asked for.

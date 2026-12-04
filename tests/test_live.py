@@ -10,13 +10,13 @@ the count a release cites (``/release-prep``), so this header states none.
 
 The star import collects core's nightly comparison of each packaged list with the list
 upstream serves now, ``test_packaged_list_is_current``, once per entry of ``LIVE_LISTS``
-(sdk-core ADR-0055): nine of the ten lists and tables that UN Comtrade serves as public
-reference files, each fetched without the key by the fetch that
-``scripts/refresh_reference.py`` declares, so the comparison holds the records a refresh
-would write. The six others stand in ``NO_LIVE_LIST``, each with its reason: the three lists
-read from the spec snapshot, the two reconciled with it and ``freqCode``, which the refresh
-cuts to it. Core's family check imports this module offline and holds every packaged
-list in one of the two.
+(sdk-core ADR-0055): the ten lists and tables that UN Comtrade serves as public reference
+files, each fetched without the key by the fetch that ``scripts/refresh_reference.py``
+declares, so the comparison holds the records a refresh would write, ``freqCode``'s rows
+cut to the spec's enum as a refresh cuts them. The five others stand in ``NO_LIVE_LIST``,
+each with its reason: the three lists read from the spec snapshot and the two reconciled
+with it. Core's family check imports this module offline and holds every packaged list in
+one of the two.
 """
 
 import importlib.util
@@ -63,6 +63,7 @@ _CODES = {
     "motCode": "motCode",
     "mosCode": "mosCode",
     "qtyUnitCode": "qtyUnitCode",
+    "freqCode": "freqCode",
     "Reporters": "reporterCode",
     "partnerAreas": "PartnerCode",
     "country_area_code_iso": "country_area_code",
@@ -84,12 +85,6 @@ _SPEC = (
 
 NO_LIVE_LIST: dict[str, str] = {
     "typeCode": _SPEC,
-    "freqCode": (
-        "The rows of Frequency.json cut to the values of the spec snapshot's freqCode enum, A "
-        "and M, the file's Q left out, so no file of upstream's holds it; "
-        "scripts/refresh_reference.py rebuilds it from both and stops where the file lacks A "
-        "or M."
-    ),
     "breakdownMode": _SPEC,
     "aggregateBy": _SPEC,
     "clCode": (
