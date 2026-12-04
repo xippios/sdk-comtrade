@@ -201,21 +201,17 @@ def _refused(first: str, rest: str = "") -> InvalidRequestError:
     return InvalidRequestError(f"{first}. {_UNSENT}{' ' + rest if rest else ''}", source=SOURCE)
 
 
-UNANSWERED_FREQUENCIES: Mapping[str, frozenset[tuple[str, str]]] = {
-    "validate_get": frozenset({("A", "M"), ("M", "A")}),
-    "validate_world_share": frozenset({("A", "M"), ("M", "A")}),
-}
-"""For each validator, the pairs of ``freq_code`` and the frequency a period's form implies
-that its operations do not answer with data, each refused before the call: ``("A", "M")`` is a
-month with ``A``.
+UNANSWERED_FREQUENCIES: frozenset[tuple[str, str]] = frozenset({("A", "M"), ("M", "A")})
+"""The pairs of ``freq_code`` and the frequency a period's form implies that UN Comtrade does
+not answer with data, each refused before the call: ``("A", "M")`` is a month with ``A``.
 
 A month, ``YYYYMM``, implies ``M`` and a year, ``YYYY``, ``A``; the refusal names the frequency
-the period implies (https://github.com/xippios/sdk-comtrade/issues/31). ``data/v1/get`` and
-``public/v1/getWorldShare`` answered both pairs with HTTP 200 and no row for Switzerland,
-which ``A`` with the year answers (``docs/upstream/OBSERVED.md``, "A month with ``A`` and a
-year with ``M`` answer no row"), so ``validate_get`` and ``validate_world_share`` refuse
-them; a validator without its own recording, of ``getDa``, ``getMetadata`` or the Tools,
-refuses none.
+the period implies (https://github.com/xippios/sdk-comtrade/issues/31). Every operation behind
+the seven tasks that take both, ``data/v1/get``, ``data/v1/getDa``, ``data/v1/getMetadata``,
+``tools/v1/getTradeBalance``, ``tools/v1/getBilateralData`` and ``public/v1/getWorldShare``,
+answered both pairs with HTTP 200 and no row for Switzerland, where ``A`` with the year answers
+its rows (``docs/upstream/OBSERVED.md``, "A month with ``A`` and a year with ``M`` answer no
+row"), so every validator refuses them.
 """
 
 UNANSWERED_CL_CODES: Mapping[str, str] = {
@@ -512,19 +508,17 @@ def _check_period(value: Codes | None, *, max_periods: int | None = MAX_PERIODS)
         )
 
 
-def _check_frequency(validator: str, freq_code: str, period: Codes | None) -> None:
+def _check_frequency(freq_code: str, period: Codes | None) -> None:
     """Refuse the first period whose implied frequency ``freq_code`` is not answered with.
 
-    A month implies ``M`` and a year ``A``; ``UNANSWERED_FREQUENCIES`` holds, for each
-    validator, the pairs its operations do not answer with data. ``_check_period`` checked
-    each period's shape before.
+    A month implies ``M`` and a year ``A``; ``UNANSWERED_FREQUENCIES`` holds the pairs that
+    upstream does not answer with data. ``_check_period`` checked each period's shape before.
     """
-    pairs = UNANSWERED_FREQUENCIES.get(validator, frozenset())
-    if period is None or not pairs:
+    if period is None:
         return
     for member in _members("period", period):
         implied = "M" if len(str(member)) == 6 else "A"
-        if (freq_code, implied) in pairs:
+        if (freq_code, implied) in UNANSWERED_FREQUENCIES:
             form = "month" if implied == "M" else "year"
             raise _refused(
                 f"period {str(member)!r} is a {form}, which implies freq_code {implied!r}, "
@@ -721,7 +715,7 @@ def validate_get(
     _check_answered_cl_code(cl_code)
     _check_areas("reporter_code", reporter_code, "reporter")
     _check_period(period)
-    _check_frequency("validate_get", freq_code, period)
+    _check_frequency(freq_code, period)
     _check_areas("partner_code", partner_code, "partner")
     _check_areas("partner2_code", partner2_code, "partner")
     _check_cmd_code(cmd_code, cl_code, every=True)
@@ -839,7 +833,7 @@ def validate_trade_balance(
     _check_cl_code(cl_code, TOOLS_CL_CODES)
     _check_areas("reporter_code", reporter_code, "reporter")
     _check_period(period)
-    _check_frequency("validate_trade_balance", freq_code, period)
+    _check_frequency(freq_code, period)
     _check_areas("partner_code", partner_code, "partner")
     _check_areas("partner2_code", partner2_code, "partner")
     _check_cmd_code(cmd_code, cl_code)
@@ -899,7 +893,7 @@ def validate_bilateral_data(
     _check_cl_code(cl_code, TOOLS_CL_CODES)
     _check_areas("reporter_code", reporter_code, "reporter")
     _check_period(period, max_periods=None)
-    _check_frequency("validate_bilateral_data", freq_code, period)
+    _check_frequency(freq_code, period)
     _check_areas("partner_code", partner_code, "partner")
     _check_cmd_code(cmd_code, cl_code)
     _check_tools_flow(flow_code)
@@ -960,7 +954,7 @@ def validate_datasets(
     _check_list("cl_code", cl_code, "clCode")
     _check_areas("reporter_code", reporter_code, "reporter")
     _check_period(period, max_periods=None)
-    _check_frequency("validate_datasets", freq_code, period)
+    _check_frequency(freq_code, period)
     _check_day("published_date_from", published_date_from)
     _check_day("published_date_to", published_date_to)
     return _set(
@@ -1024,7 +1018,7 @@ def validate_world_share(
             "Name the periods, e.g. '2023', or leave period out for every period.",
         )
     _check_period(period, max_periods=None)
-    _check_frequency("validate_world_share", freq_code, period)
+    _check_frequency(freq_code, period)
     return _set(
         type_code=type_code, freq_code=freq_code, reporter_code=reporter_code, period=period
     )

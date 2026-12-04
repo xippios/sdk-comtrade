@@ -273,16 +273,28 @@ Probe: 2026-10-23, `data/v1/get`; sample `tests/fixtures/get/over_limit_max_reco
 
 `freqCode=A` with the month `202301` and `freqCode=M` with the year `2023` answer HTTP 200 with
 `count` 0 and no row for Switzerland's exports to the World, `TOTAL`, `breakdownMode=classic`,
-which `A` with the year `2023` answers with one row. Neither is refused. `getWorldShare`
-answers both pairs for Switzerland so too, where `A` with `2023` answers its share.
+which `A` with the year `2023` answers with one row. Neither is refused. Every other operation
+that takes both answers the two pairs for Switzerland so too, where `A` with `2023` answers
+its rows: `getWorldShare`, `getDa`, `getMetadata`, `getTradeBalance` for its exports to the
+World and `getBilateralData` for its exports to the USA, whose answer adds the note
+"EXPERIMENTAL: We are sorry. The selected periods are outside of our coverage."
 
-Probe: 2026-10-23, 2026-10-28 and 2026-12-04, `data/v1/get` and `public/v1/getWorldShare`;
-samples `tests/fixtures/get/ch_exports_freq_code_a_period_202301.json`,
+Probe: 2026-10-23, 2026-10-28 and 2026-12-04, `data/v1/get`, `public/v1/getWorldShare`,
+`data/v1/getDa`, `data/v1/getMetadata`, `tools/v1/getTradeBalance` and
+`tools/v1/getBilateralData`; samples `tests/fixtures/get/ch_exports_freq_code_a_period_202301.json`,
 `tests/fixtures/get/ch_exports_freq_code_m_period_2023.json`,
 `tests/fixtures/get/ch_exports_2023_breakdown_mode_classic.json`,
 `tests/fixtures/get_world_share/ch_freq_code_a_period_202301.json`,
-`tests/fixtures/get_world_share/ch_freq_code_m_period_2023.json` and
-`tests/fixtures/get_world_share/ch_2023.json`.
+`tests/fixtures/get_world_share/ch_freq_code_m_period_2023.json`,
+`tests/fixtures/get_world_share/ch_2023.json`,
+`tests/fixtures/get_da/ch_freq_code_a_period_202301.json`,
+`tests/fixtures/get_da/ch_freq_code_m_period_2023.json`,
+`tests/fixtures/get_metadata/ch_freq_code_a_period_202301.json`,
+`tests/fixtures/get_metadata/ch_freq_code_m_period_2023.json`,
+`tests/fixtures/get_trade_balance/ch_world_freq_code_a_period_202301.json`,
+`tests/fixtures/get_trade_balance/ch_world_freq_code_m_period_2023.json`,
+`tests/fixtures/get_bilateral_data/ch_us_exports_freq_code_a_period_202301.json` and
+`tests/fixtures/get_bilateral_data/ch_us_exports_freq_code_m_period_2023.json`.
 
 ### `cmdCode=ALL` counts more than `TOTAL`
 

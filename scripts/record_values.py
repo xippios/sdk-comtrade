@@ -4,7 +4,8 @@ The package accepts values that no recording shows upstream answering with rows,
 variants that no recording covers. One run asks each once and keeps its answer as a fixture,
 ``REQUESTS`` in this order, none of them a request that a recording under ``tests/fixtures/``
 answers already. The requests that earlier runs recorded are answered there and left the
-list; ``REQUESTS`` holds those of the next run:
+list; ``REQUESTS`` holds those of the last run, answered by their own recordings, until a
+next run replaces them:
 
 - 8 with the key, a month with ``freqCode=A`` and a year with ``freqCode=M`` for Switzerland
   on each operation behind the tasks of https://github.com/xippios/sdk-comtrade/issues/31

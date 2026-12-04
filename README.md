@@ -112,9 +112,9 @@ does `ALL`, every product code, which `count_data` and `get_data` take, and `BE`
 which have none, keep the check by shape. `count_data` and `get_data` refuse before the
 call every HS edition, `cl_code="H0"` to `"H6"`, which UN Comtrade answered with HTTP 500
 wherever a reporter used it, naming `"HS"`, whose rows carry each reporter's edition, and
-`count_data`, `get_data` and `get_world_share` a month with `freq_code="A"` or a year with
-`"M"`, which it answers with no row. `get_world_share` refuses `period="recent"`, which it
-answered with HTTP 500 on every try. Every answer names the codes it was called with and
+every task that takes `freq_code` and `period` refuses a month with `freq_code="A"` or a
+year with `"M"`, which UN Comtrade answers with no row. `get_world_share` refuses
+`period="recent"`, which it answered with HTTP 500 on every try. Every answer names the codes it was called with and
 the reporter, partner, flow, customs, transport, supply, unit and frequency codes of its
 rows in `meta.names`, by the packaged lists, so an answer without rows names what the
 call asked for.

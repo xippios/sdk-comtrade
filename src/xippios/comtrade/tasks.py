@@ -548,6 +548,8 @@ async def get_data_availability_async(
             ``[757, 842]``. Omit for every reporter (169 datasets for 2023, annual HS).
         period: Years ``"2023"`` or months ``"202305"``, one or a list, e.g.
             ``["2021", "2022", "2023"]``; unlike ``get_data``, more than 12 are accepted.
+            A month with ``freq_code`` ``"A"`` or a year with ``"M"`` is refused before
+            the call, since upstream answers either with no dataset.
         published_date_from: Upstream's ``publishedDateFrom``, a day ``"2024-01-01"``:
             datasets published from then on. A dataset revised in the range counts
             (Switzerland 2022, first released in 2023 and revised in 2024, is in 2024).
@@ -599,7 +601,8 @@ async def get_metadata_async(
             ``"757"`` Switzerland (38 annual datasets, 1988 onwards), ``"842"`` USA,
             ``"276"`` Germany, ``"156"`` China.
         period: Years ``"2023"`` or months ``"202305"``, one or a list. Omit for every
-            period.
+            period. A month with ``freq_code`` ``"A"`` or a year with ``"M"`` is refused
+            before the call, since upstream answers either with no dataset.
     """
     request = validate_datasets(
         type_code, freq_code, cl_code, reporter_code=reporter_code, period=period
@@ -683,7 +686,9 @@ async def get_trade_balance_async(
             ``[757, 842]``, as ``list_reporters`` lists them. Some differ from ISO numeric
             codes: Switzerland is 757, not 756. Required unless ``partner_code`` is given.
         period: Years ``"2023"`` (annual) or months ``"202305"`` (monthly), one or a list
-            of at most 12, e.g. ``["2021", "2022", "2023"]``.
+            of at most 12, e.g. ``["2021", "2022", "2023"]``. A month with ``freq_code``
+            ``"A"`` or a year with ``"M"`` is refused before the call, since upstream
+            answers either with no row.
         partner_code: Partner areas, one or a list, as ``list_partners`` lists them:
             ``"0"`` World (the total over all partners), ``"276"`` Germany. Required
             unless ``reporter_code`` is given; omitted, upstream's default applies, which
@@ -799,7 +804,9 @@ async def get_bilateral_data_async(
             codes: Switzerland is 757, not 756. Required unless ``partner_code`` is given.
         period: Years ``"2023"`` (annual) or months ``"202305"`` (monthly), one or a
             list, e.g. ``["2021", "2022", "2023"]``; unlike ``get_data``, more than 12
-            are accepted (13 answered 13 rows).
+            are accepted (13 answered 13 rows). A month with ``freq_code`` ``"A"`` or a
+            year with ``"M"`` is refused before the call, since upstream answers either
+            with no row and a note that the periods are outside its coverage.
         partner_code: Partner areas, one or a list, as ``list_partners`` lists them:
             ``"842"`` USA, ``"276"`` Germany, ``[842, 276]``, one row each. Required
             unless ``reporter_code`` is given.
