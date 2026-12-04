@@ -179,9 +179,11 @@ depends on whether the partner reported. So `get_bilateral_data` returns upstrea
 `note`, which counts the partners with a data gap without naming them, and its
 `timestamp_requested`, with the rows: its `data` is one `BilateralData`, not a list.
 
-`get_data` counts first with upstream's `countOnly`, so one call sends two requests, each
-tried at most 4 times: a count of zero returns an empty result with a note that UN
-Comtrade counted no record, without a second request, and a count above 100,000 raises core's `QueryTooLarge`
+`get_data` counts first with upstream's `countOnly`, so one call sends two keyed requests,
+after the classification file of a product code, fetched without the key once per process:
+at most 3 requests, each tried at most 4 times. A count of zero returns an empty result
+with a note that UN Comtrade counted no record, without the data request, and a count
+above 100,000 raises core's `QueryTooLarge`
 (`xippios.core.QueryTooLarge`) with the count before any data is fetched, because upstream
 would cut the answer at 100,000 rows without saying so; `meta.total` is the count. The
 client keeps the reference files for the life of the process and the keyed answers for
