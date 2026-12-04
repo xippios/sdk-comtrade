@@ -19,11 +19,12 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "src" / "xippios" / "comtrade"
 OBSERVED = ROOT / "docs" / "upstream" / "OBSERVED.md"
 OPERATION = re.compile(
-    r"`(?:data/v1/get(?:Da|Metadata|LiveUpdate)?|tools/v1/get(?:TradeBalance|BilateralData)"
+    r"`(?:data/v1/get(?:Da|Metadata|LiveUpdate|Tariffline|DaTariffline)?"
+    r"|tools/v1/get(?:TradeBalance|BilateralData)"
     r"|public/v1/get(?:ComtradeReleases|WorldShare)|files/v1/app/reference/[A-Za-z0-9]+\.json)`"
 )
-"""An operation the package sends to, by its path as ``meta.endpoint`` names it, or a
-reference file by its own."""
+"""An operation the package sends to, by its path as ``meta.endpoint`` names it, one that the
+recordings probed for a later wrapper, or a reference file by its own."""
 DATE = re.compile(r"\b20\d\d-\d\d-\d\d\b")
 SAMPLE = re.compile(r"`((?:tests/fixtures|src/xippios/comtrade/reference)/[^`\s]+\.json)`")
 """A recording under ``tests/fixtures/`` or a packaged list, cited from the repository's root."""

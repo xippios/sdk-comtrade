@@ -1,9 +1,10 @@
 """``scripts/record_values.py`` offline: its limit, its requests, what it keeps and its stops.
 
 The script records what UN Comtrade answers to the values the package accepts, each request
-once (https://github.com/xippios/sdk-comtrade/issues/26, #28, #29, #30, #31, #75, #76, and
-the tariff-line probes of #24). These tests send nothing upstream: the run is answered from
-memory by recordings of this package, served at the requests each test chooses.
+once (https://github.com/xippios/sdk-comtrade/issues/28, #29, #30, #31 and #75): the requests
+that no recording under ``tests/fixtures/`` answers yet. These tests send nothing upstream: the
+run is answered from memory by recordings of this package, served at the requests each test
+chooses.
 """
 
 import importlib.util
@@ -48,23 +49,18 @@ values = load_script()
 # What a run sends, read from the code.
 
 
-def test_a_run_sends_at_most_39_requests_35_of_them_keyed() -> None:
-    """Three tariff-line probes, 32 keyed recordings and 4 keyless ones, each sent once by
-    core's ``send_once``: 39 attempts at most, 35 of them with the key."""
+def test_a_run_sends_at_most_29_requests_25_of_them_keyed() -> None:
+    """25 keyed recordings and 4 keyless ones, each sent once by core's ``send_once``: 29
+    attempts at most, 25 of them with the key."""
     requests = values.REQUESTS
-    assert values.LIMIT == len(requests) == 39
-    assert values.KEYED == sum(request.keyed for request in requests) == 35
+    assert values.LIMIT == len(requests) == 29
+    assert values.KEYED == sum(request.keyed for request in requests) == 25
     assert values.KEYLESS == sum(not request.keyed for request in requests) == 4
     by_issue: dict[tuple[int, bool], int] = {}
     for request in requests:
         key = (request.issue, request.keyed)
         by_issue[key] = by_issue.get(key, 0) + 1
     assert by_issue == {
-        (24, True): 3,
-        (31, True): 2,
-        (76, True): 1,
-        (28, True): 1,
-        (26, True): 3,
         (29, True): 21,
         (30, True): 4,
         (31, False): 2,
@@ -73,49 +69,54 @@ def test_a_run_sends_at_most_39_requests_35_of_them_keyed() -> None:
     }
 
 
-def test_the_probes_go_first_then_the_keyed_recordings_then_the_keyless_ones() -> None:
-    """The order of the plan: the tariff-line probes, the keyed recordings of #31, #76, #28,
-    #26, #29 and #30, then the keyless ones of #31, #28 and #75."""
+def test_the_keyed_recordings_go_first_then_the_keyless_ones() -> None:
+    """#29's checks first, then #30's keyed recordings, then the keyless ones of #31, #28 and
+    #75, the answer of every reporter and every period last."""
     order: list[tuple[int, bool]] = []
     for request in values.REQUESTS:
         if not order or order[-1] != (request.issue, request.keyed):
             order.append((request.issue, request.keyed))
-    assert order == [
-        (24, True),
-        (31, True),
-        (76, True),
-        (28, True),
-        (26, True),
-        (29, True),
-        (30, True),
-        (31, False),
-        (28, False),
-        (75, False),
-    ]
+    assert order == [(29, True), (30, True), (31, False), (28, False), (75, False)]
+    assert values.REQUESTS[-1].case == "every_reporter_every_period"
 
 
-def test_each_answer_is_kept_once_and_overwrites_no_recording() -> None:
-    """Each request has a fixture of its own, which no committed recording holds, so that a
-    fixture the run keeps is copied to ``tests/fixtures/`` without replacing one."""
+def recorded_requests() -> set[tuple[str, tuple[tuple[str, str], ...]]]:
+    """The path and query of every request that a recording under ``tests/fixtures/`` sent."""
+    found = set()
+    for path in FIXTURES.rglob("*.json"):
+        url = httpx.URL(json.loads(path.read_text("utf-8"))["request"]["url"])
+        found.add((url.path, tuple(sorted(url.params.multi_items()))))
+    return found
+
+
+def test_no_request_asks_again_what_a_recording_answers() -> None:
+    """Each request has a fixture of its own, which no committed recording holds, and none
+    repeats the request of a recording, the answers of the run that stopped at ``H0`` among
+    them, but ``recent``, tried again on purpose: so a fixture the run keeps is copied to
+    ``tests/fixtures/`` without replacing one."""
     targets = [(request.wrapper, request.case) for request in values.REQUESTS]
     assert len(set(targets)) == len(targets)
     for wrapper, case in targets:
         assert not fixture_path(FIXTURES, wrapper, case).exists(), f"{wrapper}/{case}"
-    assert len({(request.path, tuple(request.params.items())) for request in values.REQUESTS}) == 39
+    recorded = recorded_requests()
+    repeated = {
+        request.case
+        for request in values.REQUESTS
+        if (request.path, tuple(sorted(request.params.items()))) in recorded
+    }
+    assert repeated == {"ch_recent_tried_again"}
+    assert len({(request.path, tuple(request.params.items())) for request in values.REQUESTS}) == 29
 
 
 def test_each_query_is_spelled_as_its_wrapper_spells_it() -> None:
-    """A request of a wrapped operation takes its wrapper's ``UPSTREAM_NAMES`` and the
-    ``countOnly`` of ``get_count_only``; the tariff-line probes take the spec's names."""
+    """A request takes its wrapper's ``UPSTREAM_NAMES`` and the ``countOnly`` of
+    ``get_count_only``."""
     names = {
         "get": {*GET_NAMES.values(), "countOnly"},
         "get_trade_balance": set(TRADE_BALANCE_NAMES.values()),
         "get_bilateral_data": set(BILATERAL_NAMES.values()),
         "get_da": set(GET_DA_NAMES.values()),
         "get_world_share": set(WORLD_SHARE_NAMES.values()),
-        "get_tariffline": {"reporterCode", "period", "partnerCode", "cmdCode", "flowCode"}
-        | {"countOnly"},
-        "get_da_tariffline": {"reporterCode", "period"},
     }
     prefixes = {
         "get": "/data/v1/get/",
@@ -123,21 +124,36 @@ def test_each_query_is_spelled_as_its_wrapper_spells_it() -> None:
         "get_bilateral_data": "/tools/v1/getBilateralData/",
         "get_da": "/data/v1/getDa/",
         "get_world_share": "/public/v1/getWorldShare/",
-        "get_tariffline": "/data/v1/getTariffline/",
-        "get_da_tariffline": "/data/v1/getDaTariffline/",
     }
     for request in values.REQUESTS:
         assert set(request.params) <= names[request.wrapper], request.case
         assert request.path.startswith(prefixes[request.wrapper]), request.case
         assert request.keyed == (request.wrapper != "get_world_share"), request.case
-    assert "mosCode" in GET_NAMES.values()
 
 
-def test_only_the_probes_of_a_server_error_go_on_after_one() -> None:
-    """``H6`` and ``recent`` answered HTTP 500 on every earlier try, and their requests probe
-    that answer again (https://github.com/xippios/sdk-comtrade/issues/28)."""
-    probing = {request.case for request in values.REQUESTS if request.server_error}
-    assert probing == {"count_cl_code_h6_tried_again", "ch_recent_tried_again"}
+def test_each_count_of_29_names_its_reporters_and_one_year() -> None:
+    """No count of #29 asks for every reporter: each classification is counted for one
+    reporter in a year it reported in that edition or revision, and the values that no
+    recording ties to a reporter for four reporters, so that the breadth that answered
+    ``H0`` with HTTP 500 is not asked again."""
+    counts = [r for r in values.REQUESTS if r.issue == 29 and r.wrapper == "get"]
+    assert len(counts) == 14
+    for request in counts:
+        reporters = request.params["reporterCode"].split(",")
+        assert len(reporters) in (1, 4), request.case
+        assert len(request.params["period"]) == 4, request.case
+        assert request.params["countOnly"] == "true", request.case
+    one = {r.path.rsplit("/", 1)[1] for r in counts if "," not in r.params["reporterCode"]}
+    assert one == {"H0", "H1", "H2", "H3", "H4", "H5", "S1", "S2", "S3"}
+
+
+def test_a_probe_goes_on_after_http_500_alone() -> None:
+    """The counts of #29, ``recent`` and the answer of every reporter and every period probe
+    an HTTP 500, which answered ``H6``, ``H0`` and ``recent`` before
+    (https://github.com/xippios/sdk-comtrade/issues/28, #29 and #75); no other request does."""
+    probing = {request.case for request in values.REQUESTS if request.probes_500}
+    counts = {r.case for r in values.REQUESTS if r.issue == 29 and r.wrapper == "get"}
+    assert probing == {*counts, "ch_recent_tried_again", "every_reporter_every_period"}
 
 
 # The run, answered from memory.
@@ -158,16 +174,14 @@ ANSWERS = {
     "get_bilateral_data": recorded("get_bilateral_data", "ch_us_exports_2023"),
     "get_da": recorded("get_da", "ch_2023"),
     "get_world_share": recorded("get_world_share", "ch_2023"),
-    "get_tariffline": recorded("get", "ch_exports_2023_breakdown_mode_classic"),
-    "get_da_tariffline": recorded("get_da", "ch_2023"),
 }
-"""The answer each operation is served with: one row of its own recordings, the tariff-line
-operations, never recorded, the rows of ``data/v1/get`` and ``getDa``."""
+"""The answer each operation is served with: one row of its own recordings."""
 SERVER_ERRORS = {
-    "count_cl_code_h6_tried_again": recorded("get", "count_cl_code_h6"),
+    "count_cl_code_h0_ch_1995": recorded("get", "count_cl_code_h0_1995"),
     "ch_recent_tried_again": recorded("get_world_share", "ch_recent"),
 }
-"""The HTTP 500 that ``H6`` and ``recent`` were answered with, served at their new tries."""
+"""The HTTP 500 that ``H0`` over every reporter and ``recent`` were answered with, served at
+the new tries."""
 
 Answer = FixtureResponse | httpx.Response | Exception
 
@@ -176,10 +190,9 @@ class Upstream:
     """UN Comtrade answered from memory, every request it received in order.
 
     NOT RECORDED at these queries: each request is answered with a recording of its
-    operation, ``count_ch_exports_2023`` for a count, the HTTP 500 of ``H6`` and ``recent``
-    at their new tries, and the tariff-line operations with the rows of ``data/v1/get`` and
-    ``getDa``; a test asserts only what was sent and what the run keeps of it, never what
-    UN Comtrade answers to these queries (conventions §10, kind 3).
+    operation, ``count_ch_exports_2023`` for a count and the HTTP 500 of ``H0`` and ``recent``
+    at their new tries; a test asserts only what was sent and what the run keeps of it, never
+    what UN Comtrade answers to these queries (conventions §10, kind 3).
     """
 
     def __init__(self, router: respx.MockRouter) -> None:
@@ -230,9 +243,9 @@ def kept(folder: Path, number: int) -> Path:
 def test_a_run_sends_each_request_once_and_keeps_each_answer(
     upstream: Upstream, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The whole run: 39 requests in their order, each once, the key with the 35 keyed ones
+    """The whole run: 29 requests in their order, each once, the key with the 25 keyed ones
     and none with the 4 of the public operation, and each answer kept as its fixture with its
-    line in the manifest. The HTTP 500 of ``H6`` and of ``recent`` are kept, and the run goes
+    line in the manifest. The HTTP 500 of ``H0`` and of ``recent`` are kept, and the run goes
     on after them."""
     assert values.main(["--keep", str(tmp_path)]) == 0
     assert len(upstream.sent) == values.LIMIT
@@ -243,37 +256,30 @@ def test_a_run_sends_each_request_once_and_keeps_each_answer(
         assert fixture.request.url == str(sent.url)
         assert KEY_HEADER.lower() not in json.dumps(fixture.model_dump(mode="json")).lower()
     rows = manifest(tmp_path)
-    assert [row[0] for row in rows] == [str(number) for number in range(1, 40)]
-    assert rows[0][1:5] == [
-        "#24",
-        "get_tariffline/ch_coffee_imports_from_brazil_2023.json",
-        "key",
-        "200",
-    ]
-    assert rows[6][1:5] == ["#28", "get/count_cl_code_h6_tried_again.json", "key", "500"]
-    assert rows[6][7:9] == ["-", "-"]
-    assert rows[37][1:5] == [
+    assert [row[0] for row in rows] == [str(number) for number in range(1, 30)]
+    assert rows[0][1:5] == ["#29", "get/count_cl_code_h0_ch_1995.json", "key", "500"]
+    assert rows[0][7:9] == ["-", "-"]
+    assert rows[27][1:5] == [
         "#28",
         "get_world_share/ch_recent_tried_again.json",
         "no key",
         "500",
     ]
-    assert rows[37][7:9] == ["-1", "0"]
+    assert rows[27][7:9] == ["-1", "0"]
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == (
-        "sending at most 39 requests to https://comtradeapi.un.org through xippios-comtrade's "
-        "client, each once: 35 with the key, 4 without; 39 attempts at most"
+        "sending at most 29 requests to https://comtradeapi.un.org through xippios-comtrade's "
+        "client, each once: 25 with the key, 4 without; 29 attempts at most"
     )
-    assert lines[2] == (
-        "2/39 #24 get_tariffline/count_ch_coffee_imports_from_brazil_2023: HTTP 200, count 32, "
-        f"{len(COUNTED.content):,} bytes"
-    )
-    assert lines[7] == (
-        "7/39 #28 get/count_cl_code_h6_tried_again: HTTP 500, "
-        f"{len(SERVER_ERRORS['count_cl_code_h6_tried_again'].content):,} bytes: "
+    assert lines[1] == (
+        "1/29 #29 get/count_cl_code_h0_ch_1995: HTTP 500, "
+        f"{len(SERVER_ERRORS['count_cl_code_h0_ch_1995'].content):,} bytes: "
         "Something went wrong. Please try again."
     )
-    assert lines[-1] == "sent 39 requests, 35 with the key"
+    assert lines[2] == (
+        f"2/29 #29 get/count_cl_code_h1_ch_2000: HTTP 200, count 32, {len(COUNTED.content):,} bytes"
+    )
+    assert lines[-1] == "sent 29 requests, 25 with the key"
 
 
 def test_an_empty_answer_and_a_refusal_are_kept_and_the_run_goes_on(
@@ -288,36 +294,31 @@ def test_an_empty_answer_and_a_refusal_are_kept_and_the_run_goes_on(
     ``data/v1/get``, served at other queries of it (kind 3).
     """
     upstream.answers = {
-        "ch_coffee_imports_from_brazil_2023": httpx.Response(
+        "ch_us_exports_2023_cl_code_be4": httpx.Response(
             403, json={"statusCode": 403, "message": "User not allowed"}
         ),
-        "count_ch_exports_2023_cmd_code_all": recorded("get", "count_cl_code_be5"),
-        "count_cl_code_h0_1995": recorded("get", "count_zero_ch_1900"),
+        "count_cl_code_s1_ch_1970": recorded("get", "count_cl_code_be5"),
+        "count_cl_code_h1_ch_2000": recorded("get", "count_zero_ch_1900"),
         "ch_world_2023": recorded("get_trade_balance", "ch_world_1900_empty"),
     }
     assert values.main(["--keep", str(tmp_path)]) == 0
     assert len(upstream.sent) == values.LIMIT
     rows = {row[2]: row for row in manifest(tmp_path)}
-    refused = rows["get/count_ch_exports_2023_cmd_code_all.json"]
+    refused = rows["get/count_cl_code_s1_ch_1970.json"]
     assert (refused[4], refused[7], refused[8]) == ("400", "-", "-")
-    assert (
-        rows["get/count_cl_code_h0_1995.json"][4],
-        rows["get/count_cl_code_h0_1995.json"][7],
-    ) == (
-        "200",
-        "0",
-    )
+    zero = rows["get/count_cl_code_h1_ch_2000.json"]
+    assert (zero[4], zero[7]) == ("200", "0")
     empty = rows["get_trade_balance/ch_world_2023.json"]
     assert (empty[4], empty[7], empty[8]) == ("200", "0", "0")
-    assert rows["get_tariffline/ch_coffee_imports_from_brazil_2023.json"][4] == "403"
-    fixture = load_fixture(kept(tmp_path, 6))
+    assert rows["get_bilateral_data/ch_us_exports_2023_cl_code_be4.json"][4] == "403"
+    fixture = load_fixture(kept(tmp_path, 7))
     assert fixture.response.status == 400
     assert json.loads(fixture.response.body or "")["error"] == "Invalid parameter value"
     out = capsys.readouterr().out
-    assert "1/39 #24 get_tariffline/ch_coffee_imports_from_brazil_2023: HTTP 403, " in out
+    assert "18/29 #29 get_bilateral_data/ch_us_exports_2023_cl_code_be4: HTTP 403, " in out
     assert ": User not allowed\n" in out
     assert (
-        "6/39 #76 get/count_ch_exports_2023_cmd_code_all: HTTP 400, "
+        "7/29 #29 get/count_cl_code_s1_ch_1970: HTTP 400, "
         f"{len(recorded('get', 'count_cl_code_be5').content):,} bytes: Invalid parameter value "
         "(The field clCode is invalid)\n"
     ) in out
@@ -348,10 +349,14 @@ STOPS: dict[str, tuple[Callable[[], Answer], str]] = {
     ),
     "401": (lambda: recorded("get", "invalid_key"), "HTTP 401, the key refused"),
     "403 quota": (quota_spent, "HTTP 403 naming the quota"),
-    "503": (server_error, "HTTP 503, a server error that no request of the run probes"),
+    "500": (
+        lambda: recorded("get", "count_cl_code_h6"),
+        "HTTP 500, a server error that this request does not probe",
+    ),
+    "503": (server_error, "HTTP 503, a server error that this request does not probe"),
 }
-"""Each answer that ends a run, and the reason its last line gives. The 429 and the 401 are
-recordings of ``data/v1/get`` served at another query of it (conventions §10, kind 3)."""
+"""Each answer that ends a run, and the reason its last line gives. The 429, the 401 and the
+500 are recordings of ``data/v1/get`` served at another request (conventions §10, kind 3)."""
 
 
 @pytest.mark.parametrize("stop", list(STOPS))
@@ -361,16 +366,32 @@ def test_the_run_stops_after_an_answer_that_ends_it(
     """The answer that ends the run is kept with its line, and no request follows it: the
     run returns 1, its last line naming the requests sent and the reason."""
     answer, reason = STOPS[stop]
-    number = 12  # the second of #29's counts, H1 over every reporter in 2000
+    number = 16  # getTradeBalance with BE5, which probes no server error
     upstream.answers = {values.REQUESTS[number - 1].case: answer()}
     assert values.main(["--keep", str(tmp_path)]) == 1
     assert len(upstream.sent) == number
     assert len(manifest(tmp_path)) == number
-    assert manifest(tmp_path)[-1][2] == "get/count_cl_code_h1_2000.json"
+    assert manifest(tmp_path)[-1][2] == "get_trade_balance/ch_world_2023_cl_code_be5.json"
     assert kept(tmp_path, number).exists()
     assert not kept(tmp_path, number + 1).exists()
     last = capsys.readouterr().out.splitlines()[-1]
     assert last == f"stopped after {number} requests, {number} with the key: Stop: {reason}"
+
+
+def test_a_probe_of_http_500_stops_at_another_server_error(
+    upstream: Upstream, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A request that probes HTTP 500 goes on after that answer alone: an HTTP 503 ends the
+    run there too."""
+    upstream.answers = {"count_cl_code_h0_ch_1995": server_error()}
+    assert values.main(["--keep", str(tmp_path)]) == 1
+    assert len(upstream.sent) == 1
+    assert kept(tmp_path, 1).exists()
+    last = capsys.readouterr().out.splitlines()[-1]
+    assert last == (
+        "stopped after 1 requests, 1 with the key: Stop: HTTP 503, a server error that this "
+        "request does not probe"
+    )
 
 
 def test_the_run_stops_at_a_failure_in_transit(
@@ -380,21 +401,21 @@ def test_the_run_stops_at_a_failure_in_transit(
 
     The failure is an input of the test, not an answer from UN Comtrade.
     """
-    number = 36
+    number = 26  # the first request without the key
     upstream.answers = {values.REQUESTS[number - 1].case: httpx.ConnectError("refused")}
     assert values.main(["--keep", str(tmp_path)]) == 1
     assert len(upstream.sent) == number
     assert len(manifest(tmp_path)) == number - 1
     assert not kept(tmp_path, number).exists()
     last = capsys.readouterr().out.splitlines()[-1]
-    assert last.startswith(f"stopped after {number} requests, 35 with the key: TransportError: ")
+    assert last.startswith(f"stopped after {number} requests, 25 with the key: TransportError: ")
 
 
 def test_the_run_stops_at_its_limit_before_sending(upstream: Upstream, tmp_path: Path) -> None:
     """A run that has sent ``LIMIT`` requests sends no further one."""
     run = values.Run(tmp_path)
     run.sent = values.LIMIT
-    with pytest.raises(values.Stop, match=r"^the limit of 39 requests, 39 sent$"):
+    with pytest.raises(values.Stop, match=r"^the limit of 29 requests, 29 sent$"):
         run.send(values.REQUESTS[0])
     assert upstream.sent == []
 
