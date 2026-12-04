@@ -486,18 +486,33 @@ def test_the_keyword_arguments_stand_in_the_specs_one_order() -> None:
         assert keywords[: len(shared)] == shared, task
 
 
-def test_get_data_states_its_two_requests_retries_counted() -> None:
-    """A task of several requests states their bound (sdk-core ADR-0061, decision 8).
+@pytest.mark.parametrize(
+    ("task", "requests", "then"),
+    [
+        ("count_data", 2, "then the keyed count."),
+        ("get_data", 3, "then the keyed count, as ``count_data``, and the keyed data."),
+        ("get_trade_balance", 2, "then the keyed call."),
+        ("get_bilateral_data", 2, "then the keyed call."),
+    ],
+    ids=["count_data", "get_data", "get_trade_balance", "get_bilateral_data"],
+)
+def test_a_task_of_several_requests_states_their_bound_in_its_description(
+    task: str, requests: int, then: str
+) -> None:
+    """A task of several requests states their bound, retries counted (conventions §8).
 
-    The two are keyed; a product code's classification file, fetched without the key once
-    per process, is stated where ``cmd_code`` is explained.
+    The bound stands in the description, the text before ``Args:`` that an MCP client reads
+    (sdk-core ADR-0061, decision 8), and counts the classification file of a product code,
+    fetched without the key once per process, among the requests.
     """
-    description, _, arguments = (inspect.getdoc(tasks.get_data) or "").partition("\n\nArgs:")
-    description = " ".join(description.split())
-    assert "One call sends two keyed requests" in description
-    assert "each tried at most 4 times, so at most 8" in description
+    description, _, _ = (inspect.getdoc(getattr(tasks, task)) or "").partition("\n\nArgs:")
+    attempts = requests * config.retry.max_attempts
     assert config.retry.max_attempts == 4
-    assert "the file is fetched once per process, without the key" in " ".join(arguments.split())
+    assert (
+        f"One call sends at most {requests} requests, {attempts} attempts with retries: the "
+        "classification file of a product code, without the key and once per process, "
+        f"{then}"
+    ) in " ".join(description.split())
 
 
 def test_get_data_refuses_over_the_limit_before_fetching(
@@ -1573,25 +1588,26 @@ def test_a_quarterly_frequency_is_refused_before_any_request(
 async def test_the_list_that_the_refusal_of_q_names_says_why_q_is_left_out(
     respx_mock: respx.MockRouter,
 ) -> None:
-    """``list_codes('freqCode')`` carries the list's note, which names the file's ``Q``.
+    """``list_codes('freqCode')`` carries the sentence of the list's note on the file's ``Q``.
 
     The refusal of ``freq_code="Q"`` sends the caller to that list, whose rows are ``A`` and
     ``M`` alone, so its answer says why ``Q`` is none of them
-    (https://github.com/xippios/sdk-comtrade/issues/81). The other answers keep no note.
+    (https://github.com/xippios/sdk-comtrade/issues/81). That sentence alone, one fact, is
+    the note (conventions §4): the note's sentence on where the rows come from is the
+    list's provenance, no fact of the answer. The other answers keep no note.
     """
+    q_left_out = "Q (Quarterly) left out: a row of Frequency.json that the enum does not list."
     note = PackagedList.load(PACKAGE, "freqCode").note
     assert note is not None
+    assert note.endswith(f". {q_left_out}")
     result = tasks.list_codes("freqCode")
     assert [row.model_dump() for row in result.data] == [
         {"freq_code": "A", "text": "Annual"},
         {"freq_code": "M", "text": "Monthly"},
     ]
-    assert result.meta.notes == [note]
-    assert note.endswith(
-        "Q (Quarterly) left out: a row of Frequency.json that the enum does not list."
-    )
+    assert result.meta.notes == [q_left_out]
     payload = await mcp_call(server, "comtrade_list_codes", {"param": "freqCode"})
-    assert payload["meta"]["notes"] == [note]
+    assert payload["meta"]["notes"] == [q_left_out]
     assert tasks.list_codes("motCode").meta.notes == []
     assert not respx_mock.calls
 
