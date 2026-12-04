@@ -39,7 +39,8 @@ What the fetches declare is UN Comtrade's:
   missing from ``tradeRegimes.json``). For ``clCode``, a value of the spec's enum is added
   only when a recorded answer shows upstream accepting it, and any value a recorded
   answer shows refused is left out. ``EVIDENCE`` names those recordings, and the list's
-  ``note`` names each exception, one sentence per value: the decision and the evidence.
+  ``note`` names each exception, one sentence per value: the decision and what the
+  recordings showed, rows, no row, a refusal or HTTP 500, with each status and count.
 - ``WITHIN_ENUM`` cuts ``freqCode`` to the values of the spec's enum of the same name,
   ``A`` and ``M``, which every task takes: a value that ``Frequency.json`` holds no row of
   stops the script before it writes, and a row whose id the enum does not list, ``Q``, is
@@ -80,7 +81,12 @@ from xippios.core.refresh import Listed, Lists, run
 from xippios.comtrade import api
 from xippios.comtrade._client import SOURCE, client
 from xippios.comtrade.models import QuantityUnit, Reference, ReferenceCode
-from xippios.comtrade.params import PACKAGE, PACKAGED_LISTS, PACKAGED_TABLES
+from xippios.comtrade.params import (
+    PACKAGE,
+    PACKAGED_LISTS,
+    PACKAGED_TABLES,
+    UNANSWERED_CL_CODES,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = ROOT / "docs/upstream/apidocs/comtrade.json"
@@ -174,11 +180,12 @@ LISTS_FROM_FILES: dict[str, tuple[str, str, Fetcher]] = {
     ),
     "mosCode": (
         "ModeOfSupply.json",
-        "The ids of ModeOfSupply.json with their text, not proven parameter values: "
-        "data/v1/get, which takes mosCode though the spec does not list it, refused 'Mode 1' "
-        "(HTTP 400, tests/fixtures/get/count_services_eb10_mos_code_mode_1.json) and accepted "
-        "'0' and '1' (count_services_eb10_mos_code_0.json, count_services_eb10_mos_code_1.json). "
-        "mosCode is not a parameter of the tasks; trade rows carry it as mos_code",
+        "The ids of ModeOfSupply.json with their text, of which mosCode takes '0' alone: "
+        "data/v1/get, which takes mosCode though the spec does not list it, refused "
+        "'Mode 1' (HTTP 400, tests/fixtures/get/count_services_eb10_mos_code_mode_1.json) "
+        "and filtered by '0' to '4' (count_services_eb10_mos_code_0.json to "
+        "count_services_eb10_mos_code_4.json, HTTP 200), so mos_code of count_data and "
+        "get_data takes '0' to '4'; trade rows carry it as mos_code",
         lambda: _coded("ModeOfSupply.json", "mosCode"),
     ),
     "qtyUnitCode": (
@@ -312,32 +319,42 @@ def _within_enum(name: str, file: str, records: Records) -> tuple[Records, list[
     return [record for record in records if record[name] in values], left_out
 
 
-_H6 = (
-    "count_cl_code_h6.json",
-    "count_cl_code_h6_retried.json",
-    "count_cl_code_h6_retried_later.json",
-    "count_cl_code_h6_cmd_code_01.json",
-    "count_cl_code_h6_usa.json",
-)
-
 EVIDENCE: dict[str, dict[str, tuple[str, ...]]] = {
     "flowCode": {
-        "MIF": ("count_flow_code_mif.json",),
-        "XIF": ("count_flow_code_xif.json",),
+        "MIF": ("count_flow_code_mif.json", "count_flow_code_mif_four_reporters_2020.json"),
+        "XIF": ("count_flow_code_xif.json", "count_flow_code_xif_four_reporters_2020.json"),
     },
     "clCode": {
-        "BE": ("count_cl_code_be.json",),
+        "BE": ("count_cl_code_be.json", "count_cl_code_be_four_reporters_2020.json"),
         "BE5": ("count_cl_code_be5.json",),
         "TM": ("count_cl_code_tm.json",),
         "HS": ("count_ch_exports_2023.json",),
-        "H6": _H6,
+        "H0": (
+            "count_cl_code_h0.json",
+            "count_cl_code_h0_1995.json",
+            "count_cl_code_h0_ch_1995.json",
+        ),
+        "H1": ("count_cl_code_h1.json", "count_cl_code_h1_ch_2000.json"),
+        "H2": ("count_cl_code_h2.json", "count_cl_code_h2_iq_2023.json"),
+        "H3": ("count_cl_code_h3.json", "count_cl_code_h3_ch_2010.json"),
+        "H4": ("count_cl_code_h4.json", "count_cl_code_h4_ch_2015.json"),
+        "H5": ("count_cl_code_h5.json", "count_cl_code_h5_ch_2020.json"),
+        "H6": (
+            "count_cl_code_h6.json",
+            "count_cl_code_h6_retried.json",
+            "count_cl_code_h6_retried_later.json",
+            "count_cl_code_h6_cmd_code_01.json",
+            "count_cl_code_h6_usa.json",
+            "count_cl_code_h6_tried_again.json",
+        ),
+        "S1": ("count_cl_code_s1.json", "count_cl_code_s1_ch_1970.json"),
+        "S2": ("count_cl_code_s2.json", "count_cl_code_s2_ch_1980.json"),
+        "S3": ("count_cl_code_s3.json", "count_cl_code_s3_ch_1990.json"),
+        "EB": ("count_cl_code_eb.json", "count_cl_code_eb_four_reporters_2020.json"),
+        "EB10S": ("count_cl_code_eb10s.json", "count_cl_code_eb10s_four_reporters_2020.json"),
         **{
             value: (f"count_cl_code_{value.lower()}.json",)
-            for value in [
-                *("H0", "H1", "H2", "H3", "H4", "H5"),
-                *("B4", "B5", "S1", "S2", "S3", "S4", "SS"),
-                *("EB", "EB02", "EB10", "EB10S"),
-            ]
+            for value in ("B4", "B5", "S4", "SS", "EB02", "EB10")
         },
     },
 }
@@ -345,29 +362,54 @@ EVIDENCE: dict[str, dict[str, tuple[str, ...]]] = {
 
 Every ``clCode`` value has at least one: the fixture query (757, partner 0, 2023, exports,
 ``TOTAL``) with ``countOnly``; the EBOPS ones with ``typeCode`` S and the services total
-their files document (``200``, or ``S`` for EB10S). HTTP 200 means upstream accepted the
-value, HTTP 400 that it refused it; anything else settles nothing. Where a value has several
-recordings, one 200 settles it as accepted, else one 400 as refused.
+their files document (``200``, or ``S`` for EB10S). Where that counted no row, a second
+query in a year or for reporters that the value should have rows for: Switzerland in a year
+of the edition, Iraq in 2023 for ``H2``, every reporter too in 1995 for ``H0``, and four reporters
+in 2020 for ``BE``, ``EB``, ``EB10S``, ``MIF`` and ``XIF``. ``_verdict`` reads them.
 """
+
+ROWS = "answered it with rows"
+NO_ROW = "accepted it and counted no row, so it is unproven"
+REFUSED = "refused it"
+FAILED = "answered it with HTTP 500"
+UNSETTLED = "answered without settling it"
 
 
 def _verdict(name: str, value: str) -> tuple[str, str] | None:
+    """What the recordings of ``value`` showed, and each cited with its status and count.
+
+    A count above 0 shows the value answering with rows, whatever the other recordings
+    say; else HTTP 400 shows it refused; else HTTP 500 shows it failing, and a ``clCode``
+    of ``UNANSWERED_CL_CODES`` is refused before the call; else counts of 0 alone show it
+    accepted with no row, which proves no value ("A code that upstream does not have
+    counts 0" in ``docs/upstream/OBSERVED.md``). Any other status settles nothing.
+    """
     fixtures = EVIDENCE.get(name, {}).get(value)
     if not fixtures:
         return None
-    statuses = [
-        json.loads((FIXTURES / fixture).read_text(encoding="utf-8"))["response"]["status"]
-        for fixture in fixtures
-    ]
-    if 200 in statuses:
-        outcome = "accepted it"
+    answers = []
+    for fixture in fixtures:
+        response = json.loads((FIXTURES / fixture).read_text(encoding="utf-8"))["response"]
+        count = json.loads(response["body"])["count"] if response["status"] == 200 else None
+        answers.append((fixture, response["status"], count))
+    statuses = {status for _, status, _ in answers}
+    if any(count for _, _, count in answers):
+        outcome = ROWS
     elif 400 in statuses:
-        outcome = "refused it"
+        outcome = REFUSED
+    elif 500 in statuses:
+        refused = name == "clCode" and value in UNANSWERED_CL_CODES
+        outcome = (
+            f"{FAILED}, so count_data and get_data refuse it before the call" if refused else FAILED
+        )
+    elif statuses == {200}:
+        outcome = NO_ROW
     else:
-        outcome = "answered without settling it"
+        outcome = UNSETTLED
     cited = "; ".join(
         f"tests/fixtures/get/{fixture}, HTTP {status}"
-        for fixture, status in zip(fixtures, statuses, strict=True)
+        + ("" if count is None else f", count {count}")
+        for fixture, status, count in answers
     )
     return outcome, cited
 
@@ -385,7 +427,7 @@ def _reconcile(name: str, base: list[str], spec: dict[str, Any]) -> tuple[list[s
         if value in base:
             continue
         verdict = _verdict(name, value)
-        accepted = verdict[0] == "accepted it" if verdict else add_unexercised
+        accepted = verdict[0] in (ROWS, NO_ROW) if verdict else add_unexercised
         if accepted:
             values.append(value)
         seen = f"upstream {verdict[0]} ({verdict[1]})" if verdict else "not tried upstream"
@@ -395,7 +437,7 @@ def _reconcile(name: str, base: list[str], spec: dict[str, Any]) -> tuple[list[s
         verdict = _verdict(name, value)
         if verdict is None:
             continue
-        refused = verdict[0] == "refused it"
+        refused = verdict[0] == REFUSED
         if refused:
             values.remove(value)
         decision = "removed" if refused else "kept"
@@ -521,8 +563,9 @@ ORIGINS: dict[str, str | Callable[[PackagedList], str]] = {
         "enum of `docs/upstream/apidocs/comtrade.json` (operation `get`), which upstream "
         "accepted (`tests/fixtures/get/count_cl_code_be.json`, `count_cl_code_tm.json`); the "
         "enum's `BE5` left out, refused (`count_cl_code_be5.json`). Every other value rests "
-        "on a recorded count too (HTTP 200), except `H6`, which answered HTTP 500 to all five "
-        "tries and stays, unsettled. Exceptions and evidence are in the file's `note`"
+        "on a recorded count too: the HS editions `H0` to `H6` answered HTTP 500 and stay, "
+        "refused before the call by `count_data` and `get_data`, and `EB10S`, like `BE`, "
+        "counted no row and stays unproven. Exceptions and evidence are in the file's `note`"
     ),
     "customsCode": (
         "`id` and `text` of https://comtradeapi.un.org/files/v1/app/reference/CustomsCodes.json"
@@ -531,9 +574,10 @@ ORIGINS: dict[str, str | Callable[[PackagedList], str]] = {
         "`id` and `text` of https://comtradeapi.un.org/files/v1/app/reference/tradeRegimes.json, "
         "plus `MIF` and `XIF`, values alone, from the `flowCode` description of "
         "`docs/upstream/apidocs/comtrade.json` (operation `get`), which lists values without "
-        "wording; upstream accepted both (`tests/fixtures/get/count_flow_code_mif.json`, "
-        "`count_flow_code_xif.json`, HTTP 200). Exceptions and evidence are in the file's "
-        "`note`"
+        "wording; upstream accepted both and counted no row, so both are unproven "
+        "(`tests/fixtures/get/count_flow_code_mif.json`, `count_flow_code_xif.json` and the "
+        "two of four reporters in 2020, HTTP 200). Exceptions and evidence are in the "
+        "file's `note`"
     ),
     "freqCode": (
         "`id` and `text` of https://comtradeapi.un.org/files/v1/app/reference/Frequency.json, "
@@ -543,10 +587,11 @@ ORIGINS: dict[str, str | Callable[[PackagedList], str]] = {
     ),
     "mosCode": (
         "`id` and `text` of https://comtradeapi.un.org/files/v1/app/reference/ModeOfSupply.json. "
-        "The file's ids (`0`, `Mode 1` to `Mode 4`), not proven parameter values: "
-        "`data/v1/get` accepts `mosCode` though the spec does not list it, refused `Mode 1` "
-        "and accepted `0` and `1` (`tests/fixtures/get/count_services_eb10_mos_code_*.json`). "
-        "`mosCode` is not a task parameter; the file's `note` says the same"
+        "The file's ids (`0`, `Mode 1` to `Mode 4`), of which `mosCode` takes `0` alone: "
+        "`data/v1/get` accepts `mosCode` though the spec does not list it, refused "
+        "`Mode 1` and filtered by `0` to `4` "
+        "(`tests/fixtures/get/count_services_eb10_mos_code_*.json`), so `mos_code` of "
+        "`count_data` and `get_data` takes `0` to `4`; the file's `note` says the same"
     ),
     "motCode": (
         "`id` and `text` of "

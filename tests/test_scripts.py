@@ -291,3 +291,54 @@ def test_refresh_reference_sends_no_key(
         f"https://comtradeapi.un.org/files/v1/app/reference/{file}" for file in files
     }
     assert not any(keyed for _, keyed in sent)
+
+
+def test_refresh_reference_notes_say_what_the_recordings_settled() -> None:
+    """The notes that the release's refresh writes, built offline from the recordings: each HS
+    edition answered HTTP 500 and is refused by ``count_data`` and ``get_data``, a value
+    that counted no row is unproven, one that counted rows is answered, and ``mos_code``
+    takes ``0`` to ``4`` (https://github.com/xippios/sdk-comtrade/issues/26, #28 and #29)."""
+    spec = reference._spec()
+    packaged = [str(r["clCode"]) for r in PackagedList.load(PACKAGE, "clCode").records]
+    base = [value for value in packaged if value not in ("BE", "TM")]
+    values, exceptions = reference._reconcile("clCode", base, spec)
+    said = " ".join(exceptions)
+    for edition in ("H0", "H1", "H2", "H3", "H4", "H5", "H6"):
+        assert (
+            f"{edition} kept: in the reference file; upstream answered it with HTTP 500, so "
+            "count_data and get_data refuse it before the call ("
+        ) in said, edition
+    for answered in ("S1", "S2", "S3", "EB", "HS", "B4", "B5"):
+        assert f"{answered} kept: in the reference file; upstream answered it with rows (" in said
+    assert (
+        "EB10S kept: in the reference file; upstream accepted it and counted no row, so it is "
+        "unproven ("
+    ) in said
+    assert "BE added: listed in" in said
+    assert (
+        "; upstream accepted it and counted no row, so it is unproven (tests/fixtures/get/"
+        "count_cl_code_be.json, HTTP 200, count 0; " in said
+    )
+    assert "BE5 left out: listed in" in said
+    assert {"BE", "TM"} <= set(values)
+    assert "BE5" not in values
+    flows = [str(r["flowCode"]) for r in PackagedList.load(PACKAGE, "flowCode").records]
+    _, flow_notes = reference._reconcile(
+        "flowCode", [flow for flow in flows if flow not in ("MIF", "XIF")], spec
+    )
+    for flow in ("MIF", "XIF"):
+        assert any(
+            sentence.startswith(f"{flow} added:")
+            and "upstream accepted it and counted no row, so it is unproven (" in sentence
+            for sentence in flow_notes
+        ), flow
+    mos = reference.LISTS_FROM_FILES["mosCode"][1]
+    assert "not a parameter" not in mos
+    assert "mos_code of count_data and get_data takes '0' to '4'" in mos
+    origins = " ".join(origin for origin in reference.ORIGINS.values() if isinstance(origin, str))
+    assert "unsettled" not in origins
+    assert "not a task parameter" not in origins
+    assert "refused before the call by `count_data` and `get_data`" in reference.ORIGINS["clCode"]
+    assert (
+        "`mos_code` of `count_data` and `get_data` takes `0` to `4`" in reference.ORIGINS["mosCode"]
+    )

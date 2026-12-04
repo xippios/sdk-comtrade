@@ -1,0 +1,77 @@
+{
+  "recorded_at": "2026-12-04T20:03:41.441807Z",
+  "request": {
+    "body": null,
+    "body_base64": false,
+    "content_type": null,
+    "method": "GET",
+    "url": "https://comtradeapi.un.org/data/v1/getTariffline/C/A/HS?reporterCode=757&period=2023&partnerCode=76&cmdCode=090111&flowCode=M&countOnly=true"
+  },
+  "response": {
+    "body": "{\"elapsedTime\":\"0.33 secs\",\"count\":10,\"data\":{\"typeCode\":null,\"freqCode\":null,\"refPeriodId\":0,\"period\":0,\"reporterCode\":0,\"reporterDesc\":null,\"reporterISO\":null,\"flowCode\":null,\"flowDesc\":null,\"partnerCode\":0,\"partnerDesc\":null,\"partnerISO\":null,\"partner2Code\":0,\"partner2Desc\":null,\"partner2ISO\":null,\"classificationCode\":null,\"cmdCode\":null,\"cmdDesc\":null,\"customsCode\":null,\"customsDesc\":null,\"mosCode\":null,\"motCode\":0,\"motDesc\":null,\"qtyUnitCode\":null,\"qtyUnitAbbr\":null,\"qty\":null,\"altQtyUnitCode\":null,\"altQtyUnitAbbr\":null,\"altQty\":null,\"netWgt\":null,\"grossWgt\":null,\"cifvalue\":null,\"fobvalue\":null,\"primaryValue\":0.0},\"error\":\"\"}",
+    "body_base64": false,
+    "headers": [
+      [
+        "content-type",
+        "application/json; charset=utf-8"
+      ],
+      [
+        "request-context",
+        "appId=cid-v1:9b6e1d5a-3728-46ff-b743-6d33d23e54a6"
+      ],
+      [
+        "x-frame-options",
+        "deny"
+      ],
+      [
+        "x-content-type-options",
+        "nosniff"
+      ],
+      [
+        "x-xss-protection",
+        "1;mode=block"
+      ],
+      [
+        "strict-transport-security",
+        "max-age=31536000;includeSubDomains"
+      ],
+      [
+        "content-security-policy",
+        "frame-src 'self'"
+      ],
+      [
+        "x-permitted-cross-domain-policies",
+        "none"
+      ],
+      [
+        "referrer-policy",
+        "no-referrer-when-downgrade"
+      ],
+      [
+        "permissions-policy",
+        "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
+      ],
+      [
+        "x-ratelimit-remaining",
+        "0"
+      ],
+      [
+        "x-ratelimit-limit",
+        "1"
+      ],
+      [
+        "x-ratelimit-operation-remaining",
+        "58"
+      ],
+      [
+        "x-ratelimit-operation-limit",
+        "60"
+      ],
+      [
+        "date",
+        "Fri, 04 Dec 2026 20:03:41 GMT"
+      ]
+    ],
+    "status": 200
+  }
+}

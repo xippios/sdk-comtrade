@@ -2,7 +2,7 @@
   "param": "flowCode",
   "endpoint": "files/v1/app/reference/tradeRegimes.json",
   "fetched": "2026-11-27T12:01:31Z",
-  "note": "The ids of tradeRegimes.json with their text (none for a value added from the spec), reconciled with docs/upstream/apidocs/comtrade.json, operation get, parameter flowCode, description. MIF added: listed in docs/upstream/apidocs/comtrade.json, operation get, parameter flowCode, description; upstream accepted it (tests/fixtures/get/count_flow_code_mif.json, HTTP 200). XIF added: listed in docs/upstream/apidocs/comtrade.json, operation get, parameter flowCode, description; upstream accepted it (tests/fixtures/get/count_flow_code_xif.json, HTTP 200).",
+  "note": "The ids of tradeRegimes.json with their text (none for a value added from the spec), reconciled with docs/upstream/apidocs/comtrade.json, operation get, parameter flowCode, description. MIF added: listed in docs/upstream/apidocs/comtrade.json, operation get, parameter flowCode, description; upstream accepted it and counted no row, so it is unproven (tests/fixtures/get/count_flow_code_mif.json, HTTP 200, count 0; tests/fixtures/get/count_flow_code_mif_four_reporters_2020.json, HTTP 200, count 0). XIF added: listed in docs/upstream/apidocs/comtrade.json, operation get, parameter flowCode, description; upstream accepted it and counted no row, so it is unproven (tests/fixtures/get/count_flow_code_xif.json, HTTP 200, count 0; tests/fixtures/get/count_flow_code_xif_four_reporters_2020.json, HTTP 200, count 0).",
   "records": [
     {
       "flowCode": "M",

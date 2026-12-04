@@ -53,7 +53,7 @@ from xippios.core.testing import (
     sent_urls,
 )
 
-from xippios.comtrade import api, tasks
+from xippios.comtrade import api, params, tasks
 from xippios.comtrade._client import (
     API_KEY_ENV,
     BASE_URL,
@@ -1065,7 +1065,7 @@ async def test_services_rows(replay_fixture: ReplayFixture) -> None:
     assert row.is_reported is True
 
 
-def test_mos_code_is_accepted_upstream_but_not_a_parameter_here(fixtures_dir: Path) -> None:
+def test_mos_code_filters_on_0_and_1_and_mode_1_is_refused(fixtures_dir: Path) -> None:
     """Not in the spec: upstream filters on 0 and 1 and refuses ModeOfSupply.json's "Mode 1"."""
     answers = {}
     for case in ["eb10_mos_code_0", "eb10_mos_code_1", "eb10_mos_code_mode_1", "eb_mos_code_0"]:
@@ -1077,11 +1077,10 @@ def test_mos_code_is_accepted_upstream_but_not_a_parameter_here(fixtures_dir: Pa
         "eb10_mos_code_0": (200, 1), "eb10_mos_code_1": (200, 0),
         "eb10_mos_code_mode_1": (400, None), "eb_mos_code_0": (200, 0),
     }  # fmt: skip
-    assert "mos_code" not in inspect.signature(tasks.get_data).parameters
     mos_code = PackagedList.load(PACKAGE, "mosCode")
     assert mos_code.note is not None
     assert mos_code.note.startswith(
-        "The ids of ModeOfSupply.json with their text, not proven parameter values"
+        "The ids of ModeOfSupply.json with their text, of which mosCode takes '0' alone"
     )
 
 
@@ -1127,8 +1126,8 @@ def test_unknown_cl_code_names_the_closest_value(respx_mock: respx.MockRouter) -
 def test_malformed_product_codes_are_refused(respx_mock: respx.MockRouter) -> None:
     message = _refused(respx_mock, cmd_code=["0901", "coffee", "tea"])
     assert message == (
-        "cmd_code 'coffee' is not a HS product code: use 'TOTAL', 'AG2', 'AG4', 'AG6' or codes "
-        "made of digits, e.g. '0901' or '27??'. Nothing was sent."
+        "cmd_code 'coffee' is not a HS product code: use 'TOTAL', 'ALL', 'AG2', 'AG4', 'AG6' or "
+        "codes made of digits, e.g. '0901' or '27??'. Nothing was sent."
     )
 
 
@@ -1151,7 +1150,7 @@ def test_area_codes_and_periods_are_checked_by_shape(respx_mock: respx.MockRoute
     ("cl_code", "cmd_code"),
     [
         ("HS", "TOTAL"),
-        ("H6", "AG6"),
+        ("HS", "AG6"),
         ("HS", "ag2"),
         ("HS", ["01", "0901", "090111"]),
         ("HS", "27*"),
@@ -1636,8 +1635,10 @@ def test_list_exceptions_rest_on_recorded_answers(fixtures_dir: Path) -> None:
     """Every clCode value rests on a recorded count; flowCode's spec additions too.
 
     clCode is ListofReferences plus what upstream accepted, minus what it refused, each
-    exception a sentence of the list's note. H6 answered HTTP 500 to all five tries (two
-    reporters, two cmdCodes) and stays, unsettled.
+    exception a sentence of the list's note that says what the recordings showed, with each
+    status and count: rows, no row, a refusal or HTTP 500. The HS editions answered HTTP 500,
+    H6 to all six tries (two reporters, two cmdCodes), and stay, refused before the call
+    (https://github.com/xippios/sdk-comtrade/issues/28 and #29).
     """
     cl_code = _exceptions("clCode")
     values = [record["clCode"] for record in PackagedList.load(PACKAGE, "clCode").records]
@@ -1653,24 +1654,41 @@ def test_list_exceptions_rest_on_recorded_answers(fixtures_dir: Path) -> None:
         "MIF": "added",
         "XIF": "added",
     }
-    cited = re.compile(r"tests/fixtures/get/(\S+?\.json), HTTP (\d+)")
+    cited = re.compile(r"tests/fixtures/get/(\S+?\.json), HTTP (\d+)(?:, count (\d+))?")
+    failed: set[str] = set()
     for value, (decision, evidence) in [*cl_code.items(), *flow_code.items()]:
         recorded = cited.findall(evidence)
         assert recorded, value
         statuses = set()
-        for name, status in recorded:
+        counts = []
+        for name, status, count in recorded:
             fixture = load_fixture(fixtures_dir / "get" / name)
             assert fixture.response.status == int(status), name
             statuses.add(fixture.response.status)
-        if "accepted it" in evidence:
-            assert 200 in statuses, value
+            if fixture.response.status == 200:
+                assert count, f"{name}: no count cited"
+                assert json.loads(fixture.response.body)["count"] == int(count), name
+                counts.append(int(count))
+        if "upstream answered it with rows (" in evidence:
+            assert any(counts), value
             assert decision in {"added", "kept"}, value
-        elif "refused it" in evidence:
+        elif "upstream accepted it and counted no row, so it is unproven (" in evidence:
+            assert (statuses, set(counts)) == ({200}, {0}), value
+            assert decision in {"added", "kept"}, value
+        elif "upstream refused it (" in evidence:
             assert statuses == {400}, value
             assert decision in {"left out", "removed"}, value
         else:
-            assert (value, statuses) == ("H6", {500})
-    assert len(cited.findall(cl_code["H6"][1])) == 5
+            assert (
+                "upstream answered it with HTTP 500, so count_data and get_data refuse it "
+                "before the call (" in evidence
+            ), value
+            assert 500 in statuses, value
+            assert not any(counts), value
+            assert decision == "kept", value
+            failed.add(value)
+    assert failed == set(params.UNANSWERED_CL_CODES)
+    assert len(cited.findall(cl_code["H6"][1])) == 6
     added = {value for value, (decision, _) in cl_code.items() if decision == "added"}
     assert set(CL_CODES_FROM_SPEC) == added, "classification_files drops exactly these"
 
@@ -3678,17 +3696,18 @@ def test_a_period_nobody_reported_has_no_world_share(replay_fixture: ReplayFixtu
 
 @pytest.mark.anyio
 async def test_recent_is_answered_with_a_server_error(replay_fixture: ReplayFixture) -> None:
-    """The spec lists 'recent'; upstream answered HTTP 500 to all three tries (2026-10-28)."""
+    """The spec lists 'recent'; upstream answered HTTP 500 to all three tries (2026-10-28),
+    each reached through the wrapper, which the client tries four times."""
     route = replay_fixture("get_world_share", "ch_recent", match_params=BY_WORLD_SHARE)
     with pytest.raises(UpstreamError) as info:
-        await tasks.get_world_share_async("C", "A", period=RECENT, reporter_code="757")
+        await api.get_world_share("C", "A", period=RECENT, reporter_code="757")
     assert info.value.status == 500
     assert "Something went wrong" in str(info.value)
     assert route.call_count == config.retry.max_attempts == 4
     assert sent_query(route) == {"period": "recent", "reporterCode": "757"}
     everyone = replay_fixture("get_world_share", "all_reporters_recent", match_params=["period"])
     with pytest.raises(UpstreamError, match="Something went wrong"):
-        await tasks.get_world_share_async("C", "A", period=RECENT)
+        await api.get_world_share("C", "A", period=RECENT)
     assert sent_query(everyone) == {"period": "recent"}
 
 
@@ -3720,7 +3739,7 @@ def test_classify_reads_both_spellings_of_the_refusals_detail(fixtures_dir: Path
         (
             {"period": "2023-01"},
             "period '2023-01' is neither a year (YYYY, e.g. '2023') nor a month (YYYYMM, "
-            "e.g. '202305'), nor 'recent' alone",
+            "e.g. '202305'). Nothing was sent.",
         ),
         ({"period": "Recent"}, "period 'Recent' is neither a year"),
         ({"period": ["recent", "2023"]}, "period 'recent' is neither a year"),
@@ -3752,11 +3771,11 @@ def test_an_unknown_reporter_is_refused_before_the_world_share_call(
     assert not respx_mock.calls
 
 
-def test_world_share_takes_any_number_of_periods_and_recent_alone() -> None:
+def test_world_share_takes_any_number_of_periods() -> None:
     years = list(range(2000, 2024))
     assert validate_world_share("C", "A", period=years)["period"] == years
-    assert validate_world_share("C", "A", reporter_code=["757", "842"], period=RECENT) == {
-        "type_code": "C", "freq_code": "A", "reporter_code": ["757", "842"], "period": "recent",
+    assert validate_world_share("C", "A", reporter_code=["757", "842"], period=years) == {
+        "type_code": "C", "freq_code": "A", "reporter_code": ["757", "842"], "period": years,
     }  # fmt: skip
     assert validate_world_share("S", "M") == {"type_code": "S", "freq_code": "M"}
 
@@ -3871,10 +3890,11 @@ def test_the_readme_scope_names_every_operation_once() -> None:
     products once, by its path: the eight that the package wraps, and each that it does not
     wrap yet in a bullet with its public issue. Each documented choice of a wrapped operation
     that a caller cannot make stands in a bullet of its own with its public issue,
-    ``maxRecords`` and ``format`` of the Help Center, and so does the two Tools tasks'
+    ``format`` of the Help Center, and so does the two Tools tasks'
     requirement of an area and a product code, which the package keeps until UN Comtrade
     counts a Tools query first (https://github.com/xippios/sdk-faostat/issues/58, part 2;
-    https://github.com/xippios/sdk-comtrade/issues/72)."""
+    https://github.com/xippios/sdk-comtrade/issues/72). ``maxRecords`` stands in none, since
+    ``get_data`` takes it as ``max_records`` (https://github.com/xippios/sdk-comtrade/issues/26)."""
     readme = (UPSTREAM.parents[1] / "README.md").read_text(encoding="utf-8")
     assert "\n## Scope\n" in readme
     scope = readme.split("\n## Scope\n", 1)[1].split("\n## ", 1)[0]
@@ -3906,10 +3926,706 @@ def test_the_readme_scope_names_every_operation_once() -> None:
         (bullet,) = [item for item in bullets if f"`{names[0]}`" in item]
         assert all(f"`{name}`" in bullet for name in names), number
         assert f"{issue}{number})" in bullet, number
-    for name, number in (("`maxRecords`", 26), ("`format`", 45)):
-        (bullet,) = [item for item in bullets if name in item]
-        assert f"{issue}{number})" in bullet, name
+    (bullet,) = [item for item in bullets if "`format`" in item]
+    assert f"{issue}45)" in bullet
+    assert not [item for item in bullets if "`maxRecords`" in item]
     (tools,) = [item for item in bullets if "`get_trade_balance`" in item]
     for name in ("`get_bilateral_data`", "`reporter_code`", "`partner_code`", "`cmd_code`"):
         assert name in tools, name
     assert f"{issue}72)" in tools
+
+
+# What upstream answers to the values the package accepts: max_records and mos_code
+# (https://github.com/xippios/sdk-comtrade/issues/26), and the refusals that the recordings of
+# #28, #29, #31 and #75 settle.
+
+
+def test_get_data_takes_max_records_and_returns_a_sample_of_a_query_over_the_limit(
+    replay_fixture: ReplayFixture,
+) -> None:
+    """With ``max_records`` the count still comes first and gives ``meta.total``, a count above
+    100,000 is no refusal, and a note says that the rows are a sample of the query
+    (https://github.com/xippios/sdk-comtrade/issues/26)."""
+    counted = replay_fixture("get", "count_over_limit", match_params=COUNT_ONLY)
+    fetched = replay_fixture("get", "over_limit_max_records")
+    result = tasks.get_data(
+        "C", "A", "HS", period="2022", partner_code="0", cmd_code="AG4", flow_code="M",
+        max_records=5,
+    )  # fmt: skip
+    assert len(result.data) == 5
+    assert result.meta.total == 5_006_385
+    assert result.meta.request["max_records"] == 5
+    assert result.meta.notes == [
+        "UN Comtrade counted 5,006,385 records for the query, and max_records=5 returned 5 of "
+        "them: a sample, not the whole query."
+    ]
+    assert sent_query(counted) == recorded_query(load_fixture(GET / "count_over_limit.json"))
+    assert "maxRecords" not in sent_query(counted)
+    assert sent_query(fetched) == recorded_query(load_fixture(GET / "over_limit_max_records.json"))
+    assert "max_records" not in inspect.signature(tasks.count_data).parameters
+
+
+@pytest.mark.parametrize("max_records", [0, 100_001, True, "5"])
+def test_max_records_is_checked_before_any_request(
+    max_records: object, respx_mock: respx.MockRouter
+) -> None:
+    """A number of rows from 1 to 100,000, the most UN Comtrade serves in one call."""
+    message = _refused(respx_mock, max_records=max_records)
+    assert message == (
+        f"max_records {max_records!r} is not a number of rows from 1 to 100,000, the most UN "
+        "Comtrade serves in one call. Nothing was sent."
+    )
+
+
+SERVICES_EB10: dict[str, Any] = {
+    "reporter_code": "757",
+    "period": "2023",
+    "partner_code": "0",
+    "cmd_code": "200",
+    "flow_code": "X",
+}
+"""Switzerland's 2023 service exports to the World, the query of the recorded ``mosCode``."""
+
+
+@pytest.mark.anyio
+async def test_the_wrapper_sends_mos_code(replay_fixture: ReplayFixture) -> None:
+    route = replay_fixture("get", "count_services_eb10_mos_code_1", match_params=COUNT_ONLY)
+    answer = await api.get_count_only("S", "A", "EB10", **SERVICES_EB10, mos_code="1")
+    assert answer.payload.count == 0
+    recorded = load_fixture(GET / "count_services_eb10_mos_code_1.json")
+    assert sent_query(route) == recorded_query(recorded)
+
+
+def test_count_data_and_get_data_take_mos_code(replay_fixture: ReplayFixture) -> None:
+    """``mos_code`` reaches upstream as ``mosCode``, and the task returns upstream's count.
+
+    NOT RECORDED at this query: the count of ``mosCode=0`` for the product code ``200`` served
+    at ``TOTAL``, which reads no classification file; the test asserts only what was sent and
+    that the count reaches the caller (conventions §10, kind 3).
+    """
+    route = replay_fixture("get", "count_services_eb10_mos_code_0", match_params=COUNT_ONLY)
+    query = {**SERVICES_EB10, "cmd_code": "TOTAL"}
+    result = tasks.count_data("S", "A", "EB10", **query, mos_code="0")
+    assert result.data == 1
+    assert sent_query(route)["mosCode"] == "0"
+    assert result.meta.request["mos_code"] == "0"
+    assert "mos_code" in inspect.signature(tasks.get_data).parameters
+
+
+@pytest.mark.parametrize(
+    ("mos_code", "first"),
+    [
+        (
+            "Mode 1",
+            "mos_code 'Mode 1' is not a mode of supply that UN Comtrade was recorded filtering "
+            "by, '0', '1', '2', '3' or '4'",
+        ),
+        ("9", "mos_code '9' is not a mode of supply that UN Comtrade was recorded filtering by"),
+        (["0", "1"], "mos_code takes one mode of supply, not a list: ['0', '1']"),
+    ],
+    ids=["mode_1", "unknown", "list"],
+)
+@pytest.mark.parametrize("task", ["count_data", "get_data"])
+def test_a_mos_code_no_recording_shows_filtering_is_refused_before_the_call(
+    task: str, mos_code: object, first: str, respx_mock: respx.MockRouter
+) -> None:
+    """``ModeOfSupply.json``'s ``Mode 1`` drew HTTP 400, and a value that no recording shows
+    filtering is refused before the call (https://github.com/xippios/sdk-comtrade/issues/26)."""
+    with pytest.raises(InvalidRequestError) as info:
+        getattr(tasks, task)("S", "A", "EB10", **SERVICES_EB10, mos_code=mos_code)
+    assert not respx_mock.calls
+    assert str(info.value).startswith(f"{first}")
+    assert ". Nothing was sent." in str(info.value)
+
+
+SEVEN_TASKS: dict[str, dict[str, Any]] = {
+    "count_data": {**CH_EXPORTS_2023},
+    "get_data": {**CH_EXPORTS_2023},
+    "get_data_availability": {
+        "type_code": "C", "freq_code": "A", "cl_code": "HS", "reporter_code": "757",
+    },
+    "get_metadata": {
+        "type_code": "C", "freq_code": "A", "cl_code": "HS", "reporter_code": "757",
+    },
+    "get_trade_balance": {**CH_WORLD_2023},
+    "get_bilateral_data": {
+        **CH_WORLD_2023, "partner_code": "842", "flow_code": "X",
+    },
+    "get_world_share": {"type_code": "C", "freq_code": "A", "reporter_code": "757"},
+}  # fmt: skip
+"""The seven tasks that take ``freq_code`` and ``period``, each with a query of its own."""
+
+
+@pytest.mark.parametrize(
+    ("freq_code", "period", "refusal"),
+    [
+        ("A", "202301", "period '202301' is a month, which implies freq_code 'M', not 'A'"),
+        ("M", ["2023"], "period '2023' is a year, which implies freq_code 'A', not 'M'"),
+    ],
+    ids=["month_with_a", "year_with_m"],
+)
+@pytest.mark.parametrize("task", list(SEVEN_TASKS))
+def test_a_period_that_upstream_does_not_answer_with_its_frequency_is_refused(
+    task: str,
+    freq_code: str,
+    period: object,
+    refusal: str,
+    respx_mock: respx.MockRouter,
+) -> None:
+    """Each of the seven tasks refuses before the call a pair that UN Comtrade does not answer
+    with data, naming the frequency the period implies
+    (https://github.com/xippios/sdk-comtrade/issues/31). The pairs are those that every
+    operation behind them answered with no row, ``params.UNANSWERED_FREQUENCIES``."""
+    assert frozenset({("A", "M"), ("M", "A")}) == params.UNANSWERED_FREQUENCIES
+    arguments = {**SEVEN_TASKS[task], "freq_code": freq_code, "period": period}
+    with pytest.raises(InvalidRequestError) as info:
+        getattr(tasks, task)(**arguments)
+    assert not respx_mock.calls
+    assert str(info.value) == f"{refusal}. Nothing was sent."
+
+
+def test_a_classification_upstream_answers_with_a_server_error_is_refused(
+    respx_mock: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A classification that ``data/v1/get`` answers with HTTP 500 is refused before the call,
+    naming the one to ask instead, ``params.UNANSWERED_CL_CODES``; ``getMetadata``, which
+    answered ``H6`` as ``HS``, takes it (https://github.com/xippios/sdk-comtrade/issues/28)."""
+    monkeypatch.setattr(params, "UNANSWERED_CL_CODES", {"H6": "HS"})
+    for task in ("count_data", "get_data"):
+        with pytest.raises(InvalidRequestError) as info:
+            getattr(tasks, task)(**{**CH_EXPORTS_2023, "cl_code": "H6"})
+        assert str(info.value) == (
+            "cl_code 'H6' is answered with HTTP 500 by UN Comtrade's data/v1/get. Nothing was "
+            "sent. Ask for 'HS' instead: its rows name the edition each reporter used in "
+            "classification_code."
+        )
+    assert not respx_mock.calls
+    assert params.validate_datasets("C", "A", "H6", reporter_code="757")["cl_code"] == "H6"
+
+
+def test_a_period_word_upstream_answers_with_a_server_error_is_refused(
+    respx_mock: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``recent``, the one word of ``getWorldShare``'s ``period``, is refused before the call
+    where it is answered with HTTP 500, ``params.UNANSWERED_PERIODS``
+    (https://github.com/xippios/sdk-comtrade/issues/28)."""
+    monkeypatch.setattr(params, "UNANSWERED_PERIODS", (RECENT,))
+    with pytest.raises(InvalidRequestError) as info:
+        tasks.get_world_share("C", "A", reporter_code="757", period=RECENT)
+    assert not respx_mock.calls
+    assert str(info.value) == (
+        "period 'recent' is answered with HTTP 500 by UN Comtrade's public/v1/getWorldShare. "
+        "Nothing was sent. Name the periods, e.g. '2023', or leave period out for every period."
+    )
+
+
+@pytest.mark.parametrize("cl_code", ["BE4", "BE5", "EBSDMX"])
+def test_a_classification_the_tools_answer_is_taken_there_alone(
+    cl_code: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A classification of the Tools spec that the packaged list lacks is taken by both Tools
+    where they answered it, ``params.TOOLS_CL_CODES``, and still refused elsewhere; it has no
+    classification file, so its product codes keep the check by shape
+    (https://github.com/xippios/sdk-comtrade/issues/29)."""
+    monkeypatch.setattr(params, "TOOLS_CL_CODES", ("BE4", "BE5", "EBSDMX"))
+    type_code, cmd_code = ("S", "S") if cl_code == "EBSDMX" else ("C", "0901")
+    tools = {**CH_WORLD_2023, "type_code": type_code, "cl_code": cl_code, "cmd_code": cmd_code}
+    assert validate_trade_balance(**tools)["cl_code"] == cl_code
+    assert validate_bilateral_data(**{**tools, "flow_code": "X"})["cl_code"] == cl_code
+    assert params.file_cmd_codes(cl_code, cmd_code) == []
+    with pytest.raises(UnknownCode):
+        validate_get(type_code, "A", cl_code, cmd_code=cmd_code)
+
+
+def test_every_reporter_and_period_is_refused_where_the_world_share_is_cut(
+    respx_mock: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Where a recording shows ``getWorldShare`` cutting an answer of every reporter and every
+    period, ``params.WORLD_SHARE_CUT``, a call without ``reporter_code`` and ``period`` is
+    refused before it is sent (https://github.com/xippios/sdk-comtrade/issues/75)."""
+    monkeypatch.setattr(params, "WORLD_SHARE_CUT", 500)
+    with pytest.raises(InvalidRequestError) as info:
+        tasks.get_world_share("C", "A")
+    assert not respx_mock.calls
+    assert str(info.value) == (
+        "get_world_share needs reporter_code or period: UN Comtrade cuts its answer for every "
+        "reporter and every period at 500 rows. Nothing was sent. Name a period for every "
+        "reporter, e.g. period='2023', or a reporter for every period, e.g. "
+        "reporter_code='757'."
+    )
+    assert validate_world_share("C", "A", period="2023") == {
+        "type_code": "C", "freq_code": "A", "period": "2023",
+    }  # fmt: skip
+
+
+# What the first recording turn answered (https://github.com/xippios/sdk-comtrade/issues/26,
+# #28, #29, #31 and #76).
+
+
+@pytest.mark.anyio
+async def test_data_v1_get_answers_no_row_to_a_month_with_a_or_a_year_with_m(
+    replay_fixture: ReplayFixture,
+) -> None:
+    """A month with ``A`` and a year with ``M`` answer HTTP 200 and no row, where ``A`` with
+    the year answers Switzerland's row, so ``count_data`` and ``get_data`` refuse both before
+    the call; ``getWorldShare``'s own recordings stand in the third turn's test
+    (https://github.com/xippios/sdk-comtrade/issues/31)."""
+    classic = {**RECORDED_COUNT, "breakdown_mode": "classic"}
+    for freq_code, period, case in [
+        ("A", "202301", "ch_exports_freq_code_a_period_202301"),
+        ("M", "2023", "ch_exports_freq_code_m_period_2023"),
+    ]:
+        route = replay_fixture("get", case)
+        answer = await api.get("C", freq_code, "HS", **{**classic, "period": period})
+        assert (answer.payload.count, answer.payload.data) == (0, [])
+        assert sent_query(route) == recorded_query(load_fixture(GET / f"{case}.json"))
+    assert frozenset({("A", "M"), ("M", "A")}) == params.UNANSWERED_FREQUENCIES
+    with pytest.raises(InvalidRequestError, match="implies freq_code 'M', not 'A'"):
+        validate_get("C", "A", "HS", period="202301")
+
+
+@pytest.mark.anyio
+async def test_h6_is_refused_before_the_call_after_its_sixth_http_500(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """``H6`` answered HTTP 500 once more, so ``count_data`` and ``get_data`` refuse it before
+    the call and name ``HS`` (https://github.com/xippios/sdk-comtrade/issues/28)."""
+    route = replay_fixture("get", "count_cl_code_h6_tried_again", match_params=COUNT_ONLY)
+    with pytest.raises(UpstreamError) as info:
+        await api.get_count_only("C", "A", "H6", **RECORDED_COUNT)
+    assert info.value.status == 500
+    sent = route.call_count
+    assert params.UNANSWERED_CL_CODES["H6"] == "HS"
+    for task in (tasks.count_data_async, tasks.get_data_async):
+        with pytest.raises(InvalidRequestError, match=r"^cl_code 'H6' is answered with HTTP 500"):
+            await task(**{**CH_EXPORTS_2023, "cl_code": "H6"})
+    assert len(respx_mock.calls) == sent
+
+
+@pytest.mark.anyio
+async def test_h0_is_refused_after_http_500_for_one_reporter_as_for_every_reporter(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """``H0`` answered HTTP 500 for every reporter and for Switzerland alone in 1995, its last
+    year before ``H1``: the classification fails, not the breadth, so ``count_data`` and
+    ``get_data`` refuse it before the call as they refuse ``H6``, naming ``HS``
+    (https://github.com/xippios/sdk-comtrade/issues/29)."""
+    year: dict[str, Any] = {"period": "1995", "partner_code": "0", "cmd_code": "TOTAL"}
+    # The count for Switzerland alone is mounted first, the only one that names a reporter.
+    one = replay_fixture("get", "count_cl_code_h0_ch_1995", match_params=["reporterCode"])
+    every = replay_fixture("get", "count_cl_code_h0_1995", match_params=COUNT_ONLY)
+    for route, case, query in [
+        (every, "count_cl_code_h0_1995", {**year, "flow_code": "X"}),
+        (one, "count_cl_code_h0_ch_1995", {**year, "reporter_code": "757"}),
+    ]:
+        with pytest.raises(UpstreamError) as info:
+            await api.get_count_only("C", "A", "H0", **query)
+        assert info.value.status == 500
+        assert sent_query(route) == recorded_query(load_fixture(GET / f"{case}.json"))
+    sent = len(respx_mock.calls)
+    assert params.UNANSWERED_CL_CODES["H0"] == "HS"
+    for task in (tasks.count_data_async, tasks.get_data_async):
+        with pytest.raises(InvalidRequestError) as refused:
+            await task(**{**CH_EXPORTS_2023, "cl_code": "H0", "period": "1995"})
+        assert str(refused.value) == (
+            "cl_code 'H0' is answered with HTTP 500 by UN Comtrade's data/v1/get. Nothing was "
+            "sent. Ask for 'HS' instead: its rows name the edition each reporter used in "
+            "classification_code."
+        )
+    assert len(respx_mock.calls) == sent
+
+
+def test_cmd_code_all_is_counted_without_a_classification_file(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """``ALL`` counts 50,644 records of Switzerland's 2023 exports where ``TOTAL`` counts 32,
+    so ``count_data`` and ``get_data`` take it and read no file for it; the Tools, which were
+    not asked, still refuse it (https://github.com/xippios/sdk-comtrade/issues/76)."""
+    route = replay_fixture("get", "count_ch_exports_2023_cmd_code_all", match_params=COUNT_ONLY)
+    assert tasks.count_data(**{**CH_EXPORTS_2023, "cmd_code": "ALL"}).data == 50_644
+    assert _paths(respx_mock) == ["/data/v1/get/C/A/HS"]
+    assert sent_query(route) == recorded_query(
+        load_fixture(GET / "count_ch_exports_2023_cmd_code_all.json")
+    )
+    with pytest.raises(InvalidRequestError, match=r"^cmd_code 'ALL' is not a HS product code"):
+        validate_trade_balance(**{**CH_WORLD_2023, "cmd_code": "ALL"})
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mos_code", ["2", "3", "4"])
+async def test_mos_code_2_3_and_4_are_answered_and_taken(
+    replay_fixture: ReplayFixture, mos_code: str
+) -> None:
+    """``mosCode`` ``2``, ``3`` and ``4`` count none of Switzerland's 2023 service exports, as
+    ``1`` does, where ``0`` counts its row, so ``mos_code`` takes them
+    (https://github.com/xippios/sdk-comtrade/issues/26)."""
+    case = f"count_services_eb10_mos_code_{mos_code}"
+    route = replay_fixture("get", case, match_params=COUNT_ONLY)
+    answer = await api.get_count_only("S", "A", "EB10", **SERVICES_EB10, mos_code=mos_code)
+    assert answer.payload.count == 0
+    assert sent_query(route) == recorded_query(load_fixture(GET / f"{case}.json"))
+    assert params.FILTERING_MOS_CODES == ("0", "1", "2", "3", "4")
+    assert validate_get("S", "A", "EB10", mos_code=mos_code)["mos_code"] == mos_code
+
+
+# What the third recording turn answered (https://github.com/xippios/sdk-comtrade/issues/28,
+# #29, #30, #31 and #75).
+
+
+def _args(task: Callable[..., Any]) -> str:
+    """The task's docstring on one line, its words as a reader of the tool sees them."""
+    return " ".join((inspect.getdoc(task) or "").split())
+
+
+EDITION_COUNTS: list[tuple[str, str, dict[str, Any]]] = [
+    ("H1", "count_cl_code_h1_ch_2000", {"reporter_code": "757", "period": "2000"}),
+    ("H2", "count_cl_code_h2_iq_2023", {"reporter_code": "368", "period": "2023"}),
+    ("H3", "count_cl_code_h3_ch_2010", {"reporter_code": "757", "period": "2010"}),
+    ("H4", "count_cl_code_h4_ch_2015", {"reporter_code": "757", "period": "2015"}),
+    ("H5", "count_cl_code_h5_ch_2020", {"reporter_code": "757", "period": "2020"}),
+]
+"""The counts of the HS editions in a year their reporter used them, each with its query."""
+
+
+@pytest.mark.anyio
+async def test_every_hs_edition_is_refused_after_http_500_where_a_reporter_used_it(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """``H1`` to ``H5``, each counted for a reporter in a year it reported in that edition,
+    answered HTTP 500, as ``H0`` and ``H6`` did, where they counted 0 for Switzerland's 2023
+    with HTTP 200: an edition answers no data on ``data/v1/get``, so ``count_data`` and
+    ``get_data`` refuse every one before the call and name ``HS``
+    (https://github.com/xippios/sdk-comtrade/issues/29)."""
+    for cl_code, case, query in EDITION_COUNTS:
+        route = replay_fixture("get", case, match_params=COUNT_ONLY)
+        with pytest.raises(UpstreamError) as info:
+            await api.get_count_only("C", "A", cl_code, **query, partner_code="0", cmd_code="TOTAL")
+        assert info.value.status == 500
+        assert sent_query(route) == recorded_query(load_fixture(GET / f"{case}.json"))
+    sent = len(respx_mock.calls)
+    editions = {f"H{edition}": "HS" for edition in range(7)}
+    assert dict(params.UNANSWERED_CL_CODES) == editions
+    for cl_code in editions:
+        for task in (tasks.count_data_async, tasks.get_data_async):
+            with pytest.raises(InvalidRequestError, match=rf"^cl_code '{cl_code}' is answered"):
+                await task(**{**CH_EXPORTS_2023, "cl_code": cl_code})
+    assert len(respx_mock.calls) == sent
+    for sync in (tasks.count_data, tasks.get_data):
+        assert (
+            'An HS edition, ``"H0"`` to ``"H6"``, is refused before the call, since upstream '
+            "answered each with HTTP 500 where a reporter used it"
+        ) in _args(sync)
+
+
+FOUR_REPORTERS_2020: dict[str, Any] = {
+    "reporter_code": "757,842,276,156",
+    "period": "2020",
+    "partner_code": "0",
+}
+"""Switzerland, the USA, Germany and China in 2020, the query of the counts of a value that no
+recording ties to a reporter."""
+
+
+@pytest.mark.anyio
+async def test_sitc_revisions_and_eb_count_rows_and_four_values_stay_unproven(
+    replay_fixture: ReplayFixture,
+) -> None:
+    """``S1``, ``S2`` and ``S3`` count rows for Switzerland in a year of each revision and
+    ``EB`` for four reporters in 2020, while ``BE``, ``EB10S``, ``MIF`` and ``XIF`` count 0
+    for those four too: the docstrings call the four unproven
+    (https://github.com/xippios/sdk-comtrade/issues/29)."""
+    counts: list[tuple[str, str, str, dict[str, Any], int]] = [
+        ("C", "S1", "count_cl_code_s1_ch_1970", {"reporter_code": "757", "period": "1970"}, 2),
+        ("C", "S2", "count_cl_code_s2_ch_1980", {"reporter_code": "757", "period": "1980"}, 2),
+        ("C", "S3", "count_cl_code_s3_ch_1990", {"reporter_code": "757", "period": "1990"}, 2),
+        ("S", "EB", "count_cl_code_eb_four_reporters_2020", {"cmd_code": "200"}, 4),
+        ("C", "BE", "count_cl_code_be_four_reporters_2020", {}, 0),
+        ("S", "EB10S", "count_cl_code_eb10s_four_reporters_2020", {"cmd_code": "S"}, 0),
+        ("C", "HS", "count_flow_code_mif_four_reporters_2020", {"flow_code": "MIF"}, 0),
+        ("C", "HS", "count_flow_code_xif_four_reporters_2020", {"flow_code": "XIF"}, 0),
+    ]
+    for type_code, cl_code, case, query, count in counts:
+        one = "reporter_code" in query
+        sent = {"partner_code": "0", "cmd_code": "TOTAL", **({} if one else FOUR_REPORTERS_2020)}
+        route = replay_fixture("get", case, match_params=COUNT_ONLY)
+        answer = await api.get_count_only(type_code, "A", cl_code, **{**sent, **query})
+        assert answer.payload.count == count, case
+        assert sent_query(route) == recorded_query(load_fixture(GET / f"{case}.json"))
+    for task in (tasks.count_data, tasks.get_data):
+        words = _args(task)
+        assert (
+            '``"BE"`` and ``"EB10S"`` are unproven: no recorded count found a row in them.'
+        ) in words
+        assert (
+            '``"MIF"`` and ``"XIF"`` are unproven: no recorded count found a row in them.'
+        ) in words
+
+
+TOOLS_REFUSALS = [
+    ("get_trade_balance", "C", "BE4", "TOTAL"),
+    ("get_trade_balance", "C", "BE5", "TOTAL"),
+    ("get_trade_balance", "S", "EBSDMX", "S"),
+    ("get_bilateral_data", "C", "BE4", "TOTAL"),
+    ("get_bilateral_data", "C", "BE5", "TOTAL"),
+    ("get_bilateral_data", "S", "EBSDMX", "S"),
+]
+"""The classifications of the Tools spec that the packaged list lacks, tried on both Tools."""
+
+
+@pytest.mark.anyio
+async def test_the_tools_and_get_da_refuse_be4_be5_and_ebsdmx(
+    replay_fixture: ReplayFixture,
+) -> None:
+    """Both Tools answered ``BE4``, ``BE5`` and ``EBSDMX`` with HTTP 400 "The field clCode is
+    invalid", and ``getDa`` ``BE5`` too, so the package's list keeps them out and the tasks
+    refuse them before the call (https://github.com/xippios/sdk-comtrade/issues/29)."""
+    for wrapper, type_code, cl_code, total in TOOLS_REFUSALS:
+        partner = "842" if wrapper == "get_bilateral_data" else "0"
+        word = "us_exports" if partner == "842" else "world"
+        case = f"ch_{word}_2023_cl_code_{cl_code.lower()}"
+        route = replay_fixture(wrapper, case, match_params=BY_QUERY)
+        query: dict[str, Any] = {
+            "reporter_code": "757", "period": "2023", "partner_code": partner, "cmd_code": total,
+        }  # fmt: skip
+        if wrapper == "get_bilateral_data":
+            query["flow_code"] = "X"
+        else:
+            query["breakdown_mode"] = "classic"
+        with pytest.raises(InvalidRequestError, match=r"The field clCode is invalid"):
+            await getattr(api, wrapper)(type_code, "A", cl_code, **query)
+        assert sent_query(route) == recorded_query(
+            load_fixture(FIXTURES / wrapper / f"{case}.json")
+        )
+    route = replay_fixture("get_da", "ch_2023_cl_code_be5", match_params=["reporterCode"])
+    with pytest.raises(InvalidRequestError, match=r"The field clCode is invalid"):
+        await api.get_da("C", "A", "BE5", reporter_code="757", period="2023")
+    assert params.TOOLS_CL_CODES == ()
+    for task in (tasks.get_trade_balance, tasks.get_bilateral_data):
+        assert (
+            'both Tools answered each with HTTP 400, "The field clCode is invalid", so they '
+            "are refused before the call."
+        ) in _args(task)
+
+
+@pytest.mark.anyio
+async def test_get_bilateral_data_answers_imports_with_their_mirror(
+    replay_fixture: ReplayFixture,
+) -> None:
+    """``flowCode=M`` answers Switzerland's 2023 imports from the USA, one total row with
+    its mirror, as ``X`` answers its exports (https://github.com/xippios/sdk-comtrade/issues/30)."""
+    route = replay_fixture("get_bilateral_data", "ch_us_imports_2023", match_params=BY_QUERY)
+    result = await tasks.get_bilateral_data_async(**{**CH_US_EXPORTS_2023, "flow_code": "M"})
+    [row] = result.data.data
+    assert (row.flow_code, row.customs_code, row.mot_code) == ("M", "C00", 0)
+    assert row.primary_value == Decimal("33040039793.519")
+    assert row.mirror_primary_value == Decimal("27872814191.0")
+    assert sent_query(route)["flowCode"] == "M"
+    assert "each answered with its mirror" in _args(tasks.get_bilateral_data)
+
+
+@pytest.mark.anyio
+async def test_get_trade_balance_by_aggregate_by_answers_a_row_per_chapter(
+    replay_fixture: ReplayFixture,
+) -> None:
+    """``aggregateBy=cmdCode`` with ``AG2`` answers one row for each chapter, 96, whose values
+    sum to the total, not one aggregated row with the product code ``-2`` as on
+    ``data/v1/get`` (https://github.com/xippios/sdk-comtrade/issues/30)."""
+    case = "ch_world_2023_ag2_aggregate_by_cmd_code"
+    route = replay_fixture(
+        "get_trade_balance", case, match_params=[*BY_QUERY, "aggregateBy", "breakdownMode"]
+    )
+    result = await tasks.get_trade_balance_async(
+        **{**CH_WORLD_2023, "cmd_code": "AG2"}, aggregate_by="cmdCode", breakdown_mode="classic"
+    )
+    assert len(result.data) == result.meta.total == 96
+    assert "-2" not in {row.cmd_code for row in result.data}
+    assert {row.cmd_code for row in result.data} >= {"01", "27", "71", "97"}
+    exports = sum((row.primary_value_x or Decimal(0)) for row in result.data)
+    assert round(exports) == round(Decimal("419922543423.509"))
+    assert sent_query(route)["aggregateBy"] == "cmdCode"
+    assert "upstream answered one row for each chapter" in _args(tasks.get_trade_balance)
+
+
+@pytest.mark.anyio
+async def test_get_trade_balance_plus_answers_the_default_rows(
+    replay_fixture: ReplayFixture,
+) -> None:
+    """``breakdownMode=plus`` answers the 48 rows that the default answers, every customs
+    procedure and mode of transport (https://github.com/xippios/sdk-comtrade/issues/30)."""
+    case = "ch_world_2023_breakdown_mode_plus"
+    replay_fixture("get_trade_balance", case, match_params=[*BY_QUERY, "breakdownMode"])
+    result = await tasks.get_trade_balance_async(**CH_WORLD_2023, breakdown_mode="plus")
+    default = load_fixture(FIXTURES / "get_trade_balance" / "ch_world_2023.json")
+    rows = json.loads(default.response.body or "")["data"]
+    assert len(result.data) == len(rows) == 48
+    breakdowns = {(row.customs_code, row.mot_code) for row in result.data}
+    assert breakdowns == {(row["customsCode"], row["motCode"]) for row in rows}
+    assert '``"plus"``, the spec\'s other value, answers the same rows as the default.' in _args(
+        tasks.get_trade_balance
+    )
+
+
+@pytest.mark.anyio
+async def test_get_trade_balance_without_include_desc_answers_the_same_values(
+    replay_fixture: ReplayFixture,
+) -> None:
+    """Without ``includeDesc`` the 48 rows carry the values that it answers with, their
+    descriptions and ISO codes ``None`` (https://github.com/xippios/sdk-comtrade/issues/30)."""
+    replay_fixture("get_trade_balance", "ch_world_2023", match_params=BY_QUERY)
+    result = await tasks.get_trade_balance_async(**CH_WORLD_2023)
+    described = load_fixture(FIXTURES / "get_trade_balance" / "ch_world_2023_include_desc.json")
+    rows = json.loads(described.response.body or "")["data"]
+    values = {(row.customs_code, row.mot_code): row.primary_value_x for row in result.data}
+    assert values == {
+        (row["customsCode"], row["motCode"]): (
+            None if row["primaryValueX"] is None else Decimal(str(row["primaryValueX"]))
+        )
+        for row in rows
+    }
+    assert {row.reporter_desc for row in result.data} == {None}
+    assert {row.reporter_iso for row in result.data} == {None}
+    assert "without it the same rows and values come back with those fields ``None``." in _args(
+        tasks.get_trade_balance
+    )
+
+
+@pytest.mark.anyio
+async def test_get_world_share_refuses_a_month_with_a_and_a_year_with_m(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """``getWorldShare`` answers a month with ``A`` and a year with ``M`` with HTTP 200 and no
+    row, where ``A`` with the year answers Switzerland's row, so ``get_world_share`` refuses
+    both before the call (https://github.com/xippios/sdk-comtrade/issues/31)."""
+    for freq_code, period, case in [
+        ("A", "202301", "ch_freq_code_a_period_202301"),
+        ("M", "2023", "ch_freq_code_m_period_2023"),
+    ]:
+        route = replay_fixture("get_world_share", case, match_params=BY_WORLD_SHARE)
+        answer = await api.get_world_share("C", freq_code, period=period, reporter_code="757")
+        assert (answer.payload.count, answer.payload.data) == (0, [])
+        assert route.calls.last.request.url.path.endswith(f"/C/{freq_code}")
+    sent = len(respx_mock.calls)
+    assert frozenset({("A", "M"), ("M", "A")}) == params.UNANSWERED_FREQUENCIES
+    with pytest.raises(InvalidRequestError, match="implies freq_code 'M', not 'A'"):
+        await tasks.get_world_share_async("C", "A", reporter_code="757", period="202301")
+    with pytest.raises(InvalidRequestError, match="implies freq_code 'A', not 'M'"):
+        await tasks.get_world_share_async("C", "M", reporter_code="757", period="2023")
+    assert len(respx_mock.calls) == sent
+    assert (
+        'A month with ``freq_code`` ``"A"`` or a year with ``"M"`` is refused before the call'
+        in _args(tasks.get_world_share)
+    )
+
+
+MISMATCHES: dict[str, tuple[str, str, dict[str, Any]]] = {
+    "get_data_availability": ("get_da", "ch", {"cl_code": "HS", "reporter_code": "757"}),
+    "get_metadata": ("get_metadata", "ch", {"cl_code": "HS", "reporter_code": "757"}),
+    "get_trade_balance": (
+        "get_trade_balance",
+        "ch_world",
+        {"cl_code": "HS", "reporter_code": "757", "partner_code": "0", "cmd_code": "TOTAL",
+         "breakdown_mode": "classic"},
+    ),
+    "get_bilateral_data": (
+        "get_bilateral_data",
+        "ch_us_exports",
+        {"cl_code": "HS", "reporter_code": "757", "partner_code": "842", "cmd_code": "TOTAL",
+         "flow_code": "X"},
+    ),
+}  # fmt: skip
+"""The four tasks behind ``getDa``, ``getMetadata`` and the Tools: each task's wrapper, the
+prefix of its two recordings of a month with ``A`` and a year with ``M``, and the rest of
+their query, Switzerland's."""
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("task", list(MISMATCHES))
+async def test_every_operation_answers_no_row_to_a_month_with_a_or_a_year_with_m(
+    task: str, replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """``getDa``, ``getMetadata``, ``getTradeBalance`` and ``getBilateralData`` answer a month
+    with ``A`` and a year with ``M`` with HTTP 200 and no row for Switzerland, where ``A``
+    with the year answers its rows, so each task refuses both before the call and its
+    docstring says so (https://github.com/xippios/sdk-comtrade/issues/31)."""
+    wrapper, prefix, query = MISMATCHES[task]
+    for freq_code, period, pair in [
+        ("A", "202301", "a_period_202301"),
+        ("M", "2023", "m_period_2023"),
+    ]:
+        case = f"{prefix}_freq_code_{pair}"
+        route = replay_fixture(wrapper, case)
+        answer = await getattr(api, wrapper)("C", freq_code, **query, period=period)
+        assert (answer.payload.count, answer.payload.data) == (0, []), case
+        assert sent_query(route) == recorded_query(
+            load_fixture(FIXTURES / wrapper / f"{case}.json")
+        )
+    sent = len(respx_mock.calls)
+    for freq_code, period, implied in [("A", "202301", "M"), ("M", "2023", "A")]:
+        arguments = {**SEVEN_TASKS[task], "freq_code": freq_code, "period": period}
+        refusal = f"implies freq_code '{implied}', not '{freq_code}'"
+        with pytest.raises(InvalidRequestError, match=refusal):
+            await getattr(tasks, f"{task}_async")(**arguments)
+    assert len(respx_mock.calls) == sent
+    assert (
+        'A month with ``freq_code`` ``"A"`` or a year with ``"M"`` is refused before the call'
+        in _args(getattr(tasks, task))
+    )
+
+
+@pytest.mark.anyio
+async def test_recent_is_refused_after_its_fourth_http_500(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """``period=recent`` answered HTTP 500 once more, so ``get_world_share`` refuses it before
+    the call and names the periods (https://github.com/xippios/sdk-comtrade/issues/28)."""
+    route = replay_fixture("get_world_share", "ch_recent_tried_again", match_params=BY_WORLD_SHARE)
+    with pytest.raises(UpstreamError) as info:
+        await api.get_world_share("C", "A", period=RECENT, reporter_code="757")
+    assert info.value.status == 500
+    assert sent_query(route) == {"period": "recent", "reporterCode": "757"}
+    sent = len(respx_mock.calls)
+    assert params.UNANSWERED_PERIODS == (RECENT,)
+    with pytest.raises(InvalidRequestError, match=r"^period 'recent' is answered with HTTP 500"):
+        await tasks.get_world_share_async("C", "A", reporter_code="757", period=RECENT)
+    assert len(respx_mock.calls) == sent
+    assert '``"recent"``, which the spec lists, is refused before the call' in _args(
+        tasks.get_world_share
+    )
+
+
+def test_every_reporter_and_period_is_answered_uncut() -> None:
+    """Without ``reporterCode`` and ``period`` ``getWorldShare`` answered 12,575 rows, about
+    5 MB, uncut at 500 rows, so the call stays allowed; the answer is too large to keep as a
+    recording, and its note gives its row count (https://github.com/xippios/sdk-comtrade/issues/75)."""
+    assert params.WORLD_SHARE_CUT is None
+    assert validate_world_share("C", "A") == {"type_code": "C", "freq_code": "A"}
+    assert "every reporter and every period, 12,575 rows" in _args(tasks.get_world_share)
+
+
+# The findings of the review of the third turn's head
+# (https://github.com/xippios/sdk-comtrade/pull/95).
+
+
+def test_list_classifications_names_the_hs_editions_that_get_data_refuses() -> None:
+    """The ``cmd:<clCode>`` categories name every classification, while ``count_data`` and
+    ``get_data`` refuse the HS editions and take ``HS`` (https://github.com/xippios/sdk-comtrade/issues/29)."""
+    words = _args(tasks.list_classifications)
+    assert '``get_data`` and ``list_commodities`` take (``"cmd:H6"`` is ``"H6"``' not in words
+    assert (
+        '``count_data`` and ``get_data`` refuse the HS editions, ``"H0"`` to ``"H6"``, and '
+        'take ``"HS"``'
+    ) in words
+
+
+def test_a_malformed_world_share_period_is_refused_without_offering_recent(
+    respx_mock: respx.MockRouter,
+) -> None:
+    """``recent`` is refused, so the refusal of a malformed period names years and months
+    alone (https://github.com/xippios/sdk-comtrade/issues/28)."""
+    with pytest.raises(InvalidRequestError) as info:
+        tasks.get_world_share("C", "A", reporter_code="757", period="2023x")
+    assert not respx_mock.calls
+    assert str(info.value) == (
+        "period '2023x' is neither a year (YYYY, e.g. '2023') nor a month (YYYYMM, e.g. "
+        "'202305'). Nothing was sent."
+    )

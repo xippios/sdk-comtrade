@@ -38,9 +38,6 @@ here with their public issues:
 A documented choice of a wrapped operation that a caller cannot make stands here with its
 public issue:
 
-- `maxRecords`, which the Help Center shows on the final data to cap the rows: `get_data`
-  takes no cap, counts first and refuses a query over 100,000 records
-  (https://github.com/xippios/sdk-comtrade/issues/26).
 - `format`, which the Help Center offers on the data operations as CSV and tab-separated
   text beside the default JSON: the package asks for JSON
   (https://github.com/xippios/sdk-comtrade/issues/45).
@@ -110,8 +107,14 @@ request says that nothing was sent. Once every argument passed, `cmd_code` is ch
 against the classification file of `cl_code`, the file that `list_commodities` lists,
 fetched without the key once per process: a code that the file lacks, or a wildcard that
 begins none of its codes, raises `InvalidRequestError` naming the closest codes and
-saying that the file alone was asked for. `TOTAL` and `AG1` to `AG6` read no file, and
-`BE` and `TM`, which have none, keep the check by shape. Every answer names the codes it was called with and
+saying that the file alone was asked for. `TOTAL` and `AG1` to `AG6` read no file, nor
+does `ALL`, every product code, which `count_data` and `get_data` take, and `BE` and `TM`,
+which have none, keep the check by shape. `count_data` and `get_data` refuse before the
+call every HS edition, `cl_code="H0"` to `"H6"`, which UN Comtrade answered with HTTP 500
+wherever a reporter used it, naming `"HS"`, whose rows carry each reporter's edition, and
+every task that takes `freq_code` and `period` refuses a month with `freq_code="A"` or a
+year with `"M"`, which UN Comtrade answers with no row. `get_world_share` refuses
+`period="recent"`, which it answered with HTTP 500 on every try. Every answer names the codes it was called with and
 the reporter, partner, flow, customs, transport, supply, unit and frequency codes of its
 rows in `meta.names`, by the packaged lists, so an answer without rows names what the
 call asked for.
@@ -185,7 +188,11 @@ at most 3 requests, each tried at most 4 times. A count of zero returns an empty
 with a note that UN Comtrade counted no record, without the data request, and a count
 above 100,000 raises core's `QueryTooLarge`
 (`xippios.core.QueryTooLarge`) with the count before any data is fetched, because upstream
-would cut the answer at 100,000 rows without saying so; `meta.total` is the count. The
+would cut the answer at 100,000 rows without saying so; `meta.total` is the count. With
+`max_records`, upstream's `maxRecords`, the count still comes first, a count above it is no
+refusal, and a note says that the rows are a sample of the query. `count_data` and
+`get_data` take `mos_code`, a service's mode of supply, `"0"` to `"4"`, the values a
+recording shows filtering, and refuse any other before the call. The
 client keeps the reference files for the life of the process and the keyed answers for
 five minutes, so a repeated call spends no call of the daily quota. A free key allows 1
 call per second and 500 calls per day, and `countOnly` calls count; the client spaces
