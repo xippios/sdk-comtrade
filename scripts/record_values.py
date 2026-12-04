@@ -8,7 +8,8 @@ list; ``REQUESTS`` holds those of the last run, answered by their own recordings
 next run replaces them:
 
 - 5 without the key, one for each keyless operation of the Public product that no task
-  wraps, each for a query that a keyed recording answers, so that the two can be compared:
+  wrapped before the run, each for a query that a keyed recording answers, so that the two
+  can be compared:
   ``preview`` for Switzerland's 2023 exports to the World, all goods, and
   ``previewTariffline`` for its 2023 imports of ``090111`` from Brazil
   (https://github.com/xippios/sdk-comtrade/issues/23); the twins of ``getMetadata``,
