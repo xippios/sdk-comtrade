@@ -7,9 +7,13 @@ and the public operations under ``public/v1``, so they never send the key) by
 ``get_answer`` and returns core's ``Answer``: the model from ``models.py`` that mirrors
 the payload, with the time the answer was retrieved, which a task hands to its
 ``ResultMeta`` (sdk-core ADR-0037). No composition and no defaults beyond upstream's
-own. The reference is the snapshot in ``docs/upstream/``.
+own. The reference is the snapshot in ``docs/upstream/``. ``public`` is the module of the
+Public product's keyless twins of ``data/v1/getMetadata``, ``data/v1/getDa`` and
+``data/v1/getDaTariffline``, whose wrappers carry the names of those operations' wrappers
+(conventions §2): ``api.public.get_metadata`` beside ``api.get_metadata``.
 """
 
+from xippios.comtrade.api import public
 from xippios.comtrade.api.get import get, get_count_only
 from xippios.comtrade.api.get_bilateral_data import get_bilateral_data
 from xippios.comtrade.api.get_comtrade_releases import get_comtrade_releases
@@ -18,6 +22,8 @@ from xippios.comtrade.api.get_live_update import get_live_update
 from xippios.comtrade.api.get_metadata import get_metadata
 from xippios.comtrade.api.get_trade_balance import get_trade_balance
 from xippios.comtrade.api.get_world_share import get_world_share
+from xippios.comtrade.api.preview import preview
+from xippios.comtrade.api.preview_tariffline import preview_tariffline
 from xippios.comtrade.api.reference import reference, reference_rows
 
 __all__ = [
@@ -30,6 +36,9 @@ __all__ = [
     "get_metadata",
     "get_trade_balance",
     "get_world_share",
+    "preview",
+    "preview_tariffline",
+    "public",
     "reference",
     "reference_rows",
 ]

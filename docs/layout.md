@@ -9,7 +9,10 @@ script or a test of its own, each with what it holds, and the change that adds o
 The import path is `xippios.comtrade` (sdk-core ADR-0006); `src/xippios/` is a
 namespace package.
 Where the API's operation ids repeat across its services, `api/` keeps one module per service
-instead, named after the service, and this file says so (conventions §2).
+instead, named after the service, and this file says so (conventions §2): `api/public.py`
+holds the Public product's keyless twins of three `data/v1` operations, whose names from
+their paths repeat those of the keyed wrappers, and their fixtures stand under
+`public_<wrapper>/`.
 
 ```
 src/xippios/comtrade/
@@ -30,8 +33,10 @@ src/xippios/comtrade/
   api/             one module per operation, named after it, or after its path where the
                    operationId is opaque: get (get and get_count_only, data/v1/get),
                    get_da, get_metadata, get_live_update, get_trade_balance,
-                   get_bilateral_data, get_comtrade_releases, get_world_share; reference, the
-                   public reference files; _query, the query strings in upstream's spelling
+                   get_bilateral_data, get_comtrade_releases, get_world_share, preview,
+                   preview_tariffline; public, the service module of the twins get_metadata,
+                   get_da and get_da_tariffline of public/v1; reference, the public reference
+                   files; _query, the query strings in upstream's spelling
   params.py        also PACKAGED_TABLES, CL_CODES_FROM_SPEC, TOOLS_FLOW_CODES, RECENT and
                    classification_files(); what the recordings of scripts/record_values.py
                    settle: UNANSWERED_FREQUENCIES, UNANSWERED_CL_CODES, UNANSWERED_PERIODS,
@@ -69,9 +74,10 @@ tests/
                    article's Markdown
   test_record_values.py  the recording script on invented answers, offline: its cap,
                    its order, its queries in each wrapper's spelling, none a recording's,
-                   its stops on a 429, a 401, the quota's 403, a 5xx it does not probe and
-                   a transport failure, and what it keeps of each answer, an empty one and
-                   a refusal among them; and its pace, against a slow server on this machine
+                   its stops on a 429, a 401 to the key, the quota's 403, a 5xx it does not
+                   probe and a transport failure, and what it keeps of each answer, an empty
+                   one, a refusal and a keyless request's 401 or 403 among them; and its
+                   pace, against a slow server on this machine
   test_observed.py docs/upstream/OBSERVED.md as committed: each note's probe, operation
                    and sample, the dates of its samples, that the package's own text
                    dates no answer outside it, and that the copier answers name the

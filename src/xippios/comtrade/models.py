@@ -9,8 +9,8 @@ upstream sends. No cross-source normalisation (sdk-core ADR-0028): an upstream c
 upstream concept.
 
 Shapes come from ``components.schemas`` in ``docs/upstream/apidocs/comtrade.json`` and,
-for the Tools operations, ``comtradeTools.json`` and, for the public operations,
-``public.json``, from the recorded fixtures under ``tests/fixtures/`` and, for the
+for the Tools operations, ``comtradeTools.json`` and, for the public operations and the
+tariff lines, ``public.json``, from the recorded fixtures under ``tests/fixtures/`` and, for the
 reference tables, from the public files under ``files/v1/app/reference/``. Trade values and
 quantities are ``Decimal`` (sdk-core ADR-0031) and travel as JSON numbers through the
 adapters.
@@ -63,6 +63,8 @@ __all__ = [
     "CustomsCodeValue",
     "DataAvailability",
     "DataAvailabilityResponse",
+    "DataAvailabilityTariffline",
+    "DataAvailabilityTarifflineResponse",
     "FlowCodeValue",
     "FreqCodeValue",
     "LiveUpdateRecord",
@@ -84,6 +86,8 @@ __all__ = [
     "TradeDataItem",
     "TradeDataRecord",
     "TradeDataResponse",
+    "TradeDataTarifflineRecord",
+    "TradeDataTarifflineResponse",
     "TypeCodeValue",
     "WorldShare",
     "WorldShareResponse",
@@ -203,6 +207,82 @@ class TradeDataCountResponse(UpstreamModel):
 
     elapsed_time: str = Field(validation_alias="elapsedTime")
     count: int
+    error: str
+
+
+class TradeDataTarifflineRecord(UpstreamModel):
+    """One tariff line, ``components.schemas.TradeDataTarifflineRecord`` of ``public.json``.
+
+    The 34 fields the schema lists, under their upstream names in snake_case, as
+    ``public/v1/previewTariffline`` and ``data/v1/getTariffline`` send them: a product code of
+    the reporter's own tariff, finer than the six digits of ``TradeDataRecord``, one row for
+    each customs procedure, mode of transport and second partner that the reporter records.
+    Unlike a row of final data, ``period`` is a number (``2023``), and no row carries
+    ``refYear``, ``refMonth``, the ``isEstimated`` flags or the aggregation fields. Codes stay
+    codes: ``partner2_code`` ``-1`` and ``mos_code`` ``"-1"`` stand as sent where the reporter
+    records no second partner or mode of supply; ``meta.notes`` says that the packaged lists
+    lack them. The ``*_desc`` and ``*_iso`` fields came ``None`` in every recorded row.
+
+    Every field is required: the schema has no ``required`` list, and all 34 are present in
+    every recorded row, so a missing one is a ``ValidationError`` rather than a silent
+    ``None``.
+    """
+
+    type_code: str | None = Field(validation_alias="typeCode")
+    freq_code: Annotated[str, NamedBy(FREQ_CODES)] | None = Field(validation_alias="freqCode")
+    ref_period_id: int = Field(validation_alias="refPeriodId")
+    period: int
+    reporter_code: Annotated[int, NamedBy(REPORTERS)] = Field(validation_alias="reporterCode")
+    reporter_desc: str | None = Field(validation_alias="reporterDesc")
+    reporter_iso: str | None = Field(validation_alias="reporterISO")
+    flow_code: Annotated[str, NamedBy(FLOW_CODES)] | None = Field(validation_alias="flowCode")
+    flow_desc: str | None = Field(validation_alias="flowDesc")
+    partner_code: Annotated[int, NamedBy(PARTNERS)] = Field(validation_alias="partnerCode")
+    partner_desc: str | None = Field(validation_alias="partnerDesc")
+    partner_iso: str | None = Field(validation_alias="partnerISO")
+    partner2_code: Annotated[int, NamedBy(PARTNERS)] = Field(validation_alias="partner2Code")
+    partner2_desc: str | None = Field(validation_alias="partner2Desc")
+    partner2_iso: str | None = Field(validation_alias="partner2ISO")
+    classification_code: str | None = Field(validation_alias="classificationCode")
+    cmd_code: str | None = Field(validation_alias="cmdCode")
+    cmd_desc: str | None = Field(validation_alias="cmdDesc")
+    customs_code: Annotated[str, NamedBy(CUSTOMS_CODES)] | None = Field(
+        validation_alias="customsCode"
+    )
+    customs_desc: str | None = Field(validation_alias="customsDesc")
+    mos_code: Annotated[str, NamedBy(MOS_CODES)] | None = Field(validation_alias="mosCode")
+    mot_code: Annotated[int, NamedBy(MOT_CODES)] = Field(validation_alias="motCode")
+    mot_desc: str | None = Field(validation_alias="motDesc")
+    qty_unit_code: Annotated[int, NamedBy(QTY_UNIT_CODES)] | None = Field(
+        validation_alias="qtyUnitCode"
+    )
+    qty_unit_abbr: str | None = Field(validation_alias="qtyUnitAbbr")
+    qty: Decimal | None
+    alt_qty_unit_code: Annotated[int, NamedBy(QTY_UNIT_CODES)] | None = Field(
+        validation_alias="altQtyUnitCode"
+    )
+    alt_qty_unit_abbr: str | None = Field(validation_alias="altQtyUnitAbbr")
+    alt_qty: Decimal | None = Field(validation_alias="altQty")
+    net_wgt: Decimal | None = Field(validation_alias="netWgt")
+    gross_wgt: Decimal | None = Field(validation_alias="grossWgt")
+    cifvalue: Decimal | None
+    fobvalue: Decimal | None
+    primary_value: Decimal = Field(validation_alias="primaryValue")
+
+
+class TradeDataTarifflineResponse(UpstreamModel):
+    """The envelope of tariff lines, ``components.schemas.TradeDataTarifflineResponse``.
+
+    Attributes:
+        elapsed_time: Server processing time as upstream words it, e.g. ``"1.48 secs"``.
+        count: "Number of items in data." (the spec).
+        data: The tariff lines.
+        error: Empty string on success.
+    """
+
+    elapsed_time: str = Field(validation_alias="elapsedTime")
+    count: int
+    data: list[TradeDataTarifflineRecord]
     error: str
 
 
@@ -873,6 +953,59 @@ class DataAvailabilityResponse(UpstreamModel):
     elapsed_time: str = Field(validation_alias="elapsedTime")
     count: int
     data: list[DataAvailability]
+    error: str
+
+
+class DataAvailabilityTariffline(UpstreamModel):
+    """One tariff-line dataset, ``components.schemas.DataAvailabilityTariffline``.
+
+    A reporter's tariff lines for one period, as ``public/v1/getDATariffline`` and
+    ``data/v1/getDaTariffline`` answer them. Every field of the schema under its upstream
+    name in snake_case; unlike ``DataAvailability``, no ``reporter_desc`` and no
+    ``classification_search_code``, and ``length_cmd_code``, the digits of the reporter's
+    product codes. ``first_released`` and ``last_released`` are naive, as upstream prints
+    them, seven fractional digits cut to microseconds.
+
+    Attributes:
+        dataset_code: Upstream's dataset identifier, e.g. ``20757202301202100``.
+        total_records: Tariff lines the dataset holds, 2,955,451 for Switzerland's 2023.
+        length_cmd_code: Digits of the dataset's product codes, e.g. ``6``.
+    """
+
+    dataset_code: int = Field(validation_alias="datasetCode")
+    type_code: str | None = Field(validation_alias="typeCode")
+    freq_code: Annotated[str, NamedBy(FREQ_CODES)] | None = Field(validation_alias="freqCode")
+    period: int
+    reporter_code: Annotated[int, NamedBy(REPORTERS)] = Field(validation_alias="reporterCode")
+    reporter_iso: str | None = Field(validation_alias="reporterISO")
+    classification_code: str | None = Field(validation_alias="classificationCode")
+    is_original_classification: bool = Field(validation_alias="isOriginalClassification")
+    is_extended_flow_code: bool = Field(validation_alias="isExtendedFlowCode")
+    is_extended_partner_code: bool = Field(validation_alias="isExtendedPartnerCode")
+    is_extended_partner2_code: bool = Field(validation_alias="isExtendedPartner2Code")
+    is_extended_cmd_code: bool = Field(validation_alias="isExtendedCmdCode")
+    is_extended_customs_code: bool = Field(validation_alias="isExtendedCustomsCode")
+    is_extended_mot_code: bool = Field(validation_alias="isExtendedMotCode")
+    total_records: int = Field(validation_alias="totalRecords")
+    dataset_checksum: int = Field(validation_alias="datasetChecksum")
+    length_cmd_code: int = Field(validation_alias="lengthCmdCode")
+    first_released: datetime = Field(validation_alias="firstReleased")
+    last_released: datetime = Field(validation_alias="lastReleased")
+
+
+class DataAvailabilityTarifflineResponse(UpstreamModel):
+    """The envelope of tariff-line datasets, ``DataAvailabilityTarifflineResponse``.
+
+    Attributes:
+        elapsed_time: Server processing time as upstream words it, e.g. ``"0.09 secs"``.
+        count: Number of rows in ``data``.
+        data: The datasets.
+        error: Empty string on success.
+    """
+
+    elapsed_time: str = Field(validation_alias="elapsedTime")
+    count: int
+    data: list[DataAvailabilityTariffline]
     error: str
 
 
