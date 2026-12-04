@@ -1080,7 +1080,7 @@ def test_mos_code_filters_on_0_and_1_and_mode_1_is_refused(fixtures_dir: Path) -
     mos_code = PackagedList.load(PACKAGE, "mosCode")
     assert mos_code.note is not None
     assert mos_code.note.startswith(
-        "The ids of ModeOfSupply.json with their text, not proven parameter values"
+        "The ids of ModeOfSupply.json with their text, of which mosCode takes '0' alone"
     )
 
 
@@ -1635,8 +1635,10 @@ def test_list_exceptions_rest_on_recorded_answers(fixtures_dir: Path) -> None:
     """Every clCode value rests on a recorded count; flowCode's spec additions too.
 
     clCode is ListofReferences plus what upstream accepted, minus what it refused, each
-    exception a sentence of the list's note. H6 answered HTTP 500 to all five tries (two
-    reporters, two cmdCodes) and stays, unsettled.
+    exception a sentence of the list's note that says what the recordings showed, with each
+    status and count: rows, no row, a refusal or HTTP 500. The HS editions answered HTTP 500,
+    H6 to all six tries (two reporters, two cmdCodes), and stay, refused before the call
+    (https://github.com/xippios/sdk-comtrade/issues/28 and #29).
     """
     cl_code = _exceptions("clCode")
     values = [record["clCode"] for record in PackagedList.load(PACKAGE, "clCode").records]
@@ -1652,24 +1654,41 @@ def test_list_exceptions_rest_on_recorded_answers(fixtures_dir: Path) -> None:
         "MIF": "added",
         "XIF": "added",
     }
-    cited = re.compile(r"tests/fixtures/get/(\S+?\.json), HTTP (\d+)")
+    cited = re.compile(r"tests/fixtures/get/(\S+?\.json), HTTP (\d+)(?:, count (\d+))?")
+    failed: set[str] = set()
     for value, (decision, evidence) in [*cl_code.items(), *flow_code.items()]:
         recorded = cited.findall(evidence)
         assert recorded, value
         statuses = set()
-        for name, status in recorded:
+        counts = []
+        for name, status, count in recorded:
             fixture = load_fixture(fixtures_dir / "get" / name)
             assert fixture.response.status == int(status), name
             statuses.add(fixture.response.status)
-        if "accepted it" in evidence:
-            assert 200 in statuses, value
+            if fixture.response.status == 200:
+                assert count, f"{name}: no count cited"
+                assert json.loads(fixture.response.body)["count"] == int(count), name
+                counts.append(int(count))
+        if "upstream answered it with rows (" in evidence:
+            assert any(counts), value
             assert decision in {"added", "kept"}, value
-        elif "refused it" in evidence:
+        elif "upstream accepted it and counted no row, so it is unproven (" in evidence:
+            assert (statuses, set(counts)) == ({200}, {0}), value
+            assert decision in {"added", "kept"}, value
+        elif "upstream refused it (" in evidence:
             assert statuses == {400}, value
             assert decision in {"left out", "removed"}, value
         else:
-            assert (value, statuses) == ("H6", {500})
-    assert len(cited.findall(cl_code["H6"][1])) == 5
+            assert (
+                "upstream answered it with HTTP 500, so count_data and get_data refuse it "
+                "before the call (" in evidence
+            ), value
+            assert 500 in statuses, value
+            assert not any(counts), value
+            assert decision == "kept", value
+            failed.add(value)
+    assert failed == set(params.UNANSWERED_CL_CODES)
+    assert len(cited.findall(cl_code["H6"][1])) == 6
     added = {value for value, (decision, _) in cl_code.items() if decision == "added"}
     assert set(CL_CODES_FROM_SPEC) == added, "classification_files drops exactly these"
 
@@ -3720,7 +3739,7 @@ def test_classify_reads_both_spellings_of_the_refusals_detail(fixtures_dir: Path
         (
             {"period": "2023-01"},
             "period '2023-01' is neither a year (YYYY, e.g. '2023') nor a month (YYYYMM, "
-            "e.g. '202305'), nor 'recent' alone",
+            "e.g. '202305'). Nothing was sent.",
         ),
         ({"period": "Recent"}, "period 'Recent' is neither a year"),
         ({"period": ["recent", "2023"]}, "period 'recent' is neither a year"),
