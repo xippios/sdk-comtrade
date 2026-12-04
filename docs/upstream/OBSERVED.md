@@ -177,37 +177,56 @@ Probe: 2026-10-23 and 2026-12-04, `data/v1/get` with `countOnly`; samples
 
 Switzerland's 2023 exports to the World, `TOTAL`, count 32 rows in `SS`, `S4`, `B4` and `B5`
 and none in `H0` to `H5` and `S1` to `S3`: a classification that a reporter did not report in
-answers no row, and no refusal. Over every reporter, the exports to the World of 1995, the
-last year of `H0` before `H1`, counted in `H0` answered HTTP 500 with the body that `H6` is
-answered with; the next note tells the classification from the breadth.
+answers no row, and no refusal. Counted for Switzerland in a year of each revision, 1970,
+1980 and 1990, `S1`, `S2` and `S3` count 2 rows each. Over every reporter, the exports to the
+World of 1995, the last year of `H0` before `H1`, counted in `H0` answered HTTP 500 with the
+body that `H6` is answered with; the next note tells the classification from the breadth.
 
 Probe: 2026-10-23 and 2026-12-04, `data/v1/get` with `countOnly`; samples
 `tests/fixtures/get/count_cl_code_ss.json`, `tests/fixtures/get/count_cl_code_s4.json`,
 `tests/fixtures/get/count_cl_code_b4.json`, `tests/fixtures/get/count_cl_code_b5.json`,
 `tests/fixtures/get/count_cl_code_h0.json`, `tests/fixtures/get/count_cl_code_h5.json`,
-`tests/fixtures/get/count_cl_code_s1.json`, `tests/fixtures/get/count_cl_code_s3.json` and
+`tests/fixtures/get/count_cl_code_s1.json`, `tests/fixtures/get/count_cl_code_s3.json`,
+`tests/fixtures/get/count_cl_code_s1_ch_1970.json`,
+`tests/fixtures/get/count_cl_code_s2_ch_1980.json`,
+`tests/fixtures/get/count_cl_code_s3_ch_1990.json` and
 `tests/fixtures/get/count_cl_code_h0_1995.json`.
 
-### `H0` answers HTTP 500 for one reporter too
+### An HS edition answers HTTP 500 where a reporter used it
 
-Counted for Switzerland alone, its exports to the World of 1995 in `H0`, `TOTAL`, answered
-HTTP 500 with the body that the count over every reporter was answered with: the
-classification fails, not the breadth of the query.
+Each HS edition, counted for one reporter in a year it reported in that edition, answered
+HTTP 500 with the body that `H6` is answered with: `H0` for Switzerland's 1995, `H1` for its
+2000, `H2` for Iraq's 2023, and `H3`, `H4` and `H5` for Switzerland's 2010, 2015 and 2020:
+from `H2` the editions that `getDa` names for those datasets, `H0` and `H1` the editions in
+force in those years. The same editions count 0 with HTTP 200
+for Switzerland's 2023, which it reported in `H6`. The classification fails, not the breadth
+of the query, and no edition answered a row.
 
-Probe: 2026-12-04, `data/v1/get` with `countOnly`; sample
-`tests/fixtures/get/count_cl_code_h0_ch_1995.json`.
+Probe: 2026-12-04, `data/v1/get` with `countOnly`; samples
+`tests/fixtures/get/count_cl_code_h0_ch_1995.json`,
+`tests/fixtures/get/count_cl_code_h1_ch_2000.json`,
+`tests/fixtures/get/count_cl_code_h2_iq_2023.json`,
+`tests/fixtures/get/count_cl_code_h3_ch_2010.json`,
+`tests/fixtures/get/count_cl_code_h4_ch_2015.json` and
+`tests/fixtures/get/count_cl_code_h5_ch_2020.json`.
 
 ### `BE`, `TM`, `MIF` and `XIF`: values of the spec that the reference files lack
 
 `clCode` `BE` and `TM`, which the spec's enum lists and `ListofReferences.json` does not, are
 accepted: Switzerland's 2023 exports count 0 in `BE` and 1 in `TM`. `flowCode` `MIF` and `XIF`,
-which the spec lists and `tradeRegimes.json` does not, are accepted and count 0. Upstream serves
-no classification file for either classification: `BE.json` answers HTTP 404 with an XML body
-whose code is `BlobNotFound`, and `TM.json` answered so too.
+which the spec lists and `tradeRegimes.json` does not, are accepted and count 0. For
+Switzerland, the USA, Germany and China in 2020, `BE`, `MIF` and `XIF` count 0 too: no
+recorded count finds a row in them. Upstream serves no classification file for either
+classification: `BE.json` answers HTTP 404 with an XML body whose code is `BlobNotFound`, and
+`TM.json` answered so too.
 
-Probe: 2026-10-23, `data/v1/get` with `countOnly` and `files/v1/app/reference/BE.json`; samples
-`tests/fixtures/get/count_cl_code_be.json`, `tests/fixtures/get/count_cl_code_tm.json`,
-`tests/fixtures/get/count_flow_code_mif.json`, `tests/fixtures/get/count_flow_code_xif.json` and
+Probe: 2026-10-23 and 2026-12-04, `data/v1/get` with `countOnly` and
+`files/v1/app/reference/BE.json`; samples `tests/fixtures/get/count_cl_code_be.json`,
+`tests/fixtures/get/count_cl_code_tm.json`, `tests/fixtures/get/count_flow_code_mif.json`,
+`tests/fixtures/get/count_flow_code_xif.json`,
+`tests/fixtures/get/count_cl_code_be_four_reporters_2020.json`,
+`tests/fixtures/get/count_flow_code_mif_four_reporters_2020.json`,
+`tests/fixtures/get/count_flow_code_xif_four_reporters_2020.json` and
 `tests/fixtures/reference/be_absent.json`. The request for `TM.json` kept no answer.
 
 ### The totals of services
@@ -215,13 +234,16 @@ Probe: 2026-10-23, `data/v1/get` with `countOnly` and `files/v1/app/reference/BE
 For services the classification files name `200` the total of `EB`, `EB02` and `EB10`, and
 `S` that of `EB10S`. Switzerland's 2023 service exports count one row of `200` in `EB10` and in
 `EB02`, and `TOTAL` counts none in `EB10`. In `EB` both `200` and `TOTAL` count 0, and in
-`EB10S` `S` counts 0, which cannot be told from an unknown code.
+`EB10S` `S` counts 0, which cannot be told from an unknown code. For Switzerland, the USA,
+Germany and China in 2020, `200` counts 4 rows in `EB`, and `S` none in `EB10S`.
 
-Probe: 2026-10-23, `data/v1/get` with `countOnly` and without; samples
+Probe: 2026-10-23 and 2026-12-04, `data/v1/get` with `countOnly` and without; samples
 `tests/fixtures/get/count_cl_code_eb10.json`, `tests/fixtures/get/count_cl_code_eb02.json`,
 `tests/fixtures/get/count_services_eb10_total.json`, `tests/fixtures/get/count_cl_code_eb.json`,
-`tests/fixtures/get/count_services_eb_total.json`, `tests/fixtures/get/count_cl_code_eb10s.json`
-and `tests/fixtures/get/services_ch_exports_2023_eb10.json`.
+`tests/fixtures/get/count_services_eb_total.json`, `tests/fixtures/get/count_cl_code_eb10s.json`,
+`tests/fixtures/get/services_ch_exports_2023_eb10.json`,
+`tests/fixtures/get/count_cl_code_eb_four_reporters_2020.json` and
+`tests/fixtures/get/count_cl_code_eb10s_four_reporters_2020.json`.
 
 ### `mosCode` filters, though no spec lists it
 
@@ -251,12 +273,16 @@ Probe: 2026-10-23, `data/v1/get`; sample `tests/fixtures/get/over_limit_max_reco
 
 `freqCode=A` with the month `202301` and `freqCode=M` with the year `2023` answer HTTP 200 with
 `count` 0 and no row for Switzerland's exports to the World, `TOTAL`, `breakdownMode=classic`,
-which `A` with the year `2023` answers with one row. Neither is refused.
+which `A` with the year `2023` answers with one row. Neither is refused. `getWorldShare`
+answers both pairs for Switzerland so too, where `A` with `2023` answers its share.
 
-Probe: 2026-10-23 and 2026-12-04, `data/v1/get`; samples
-`tests/fixtures/get/ch_exports_freq_code_a_period_202301.json`,
-`tests/fixtures/get/ch_exports_freq_code_m_period_2023.json` and
-`tests/fixtures/get/ch_exports_2023_breakdown_mode_classic.json`.
+Probe: 2026-10-23, 2026-10-28 and 2026-12-04, `data/v1/get` and `public/v1/getWorldShare`;
+samples `tests/fixtures/get/ch_exports_freq_code_a_period_202301.json`,
+`tests/fixtures/get/ch_exports_freq_code_m_period_2023.json`,
+`tests/fixtures/get/ch_exports_2023_breakdown_mode_classic.json`,
+`tests/fixtures/get_world_share/ch_freq_code_a_period_202301.json`,
+`tests/fixtures/get_world_share/ch_freq_code_m_period_2023.json` and
+`tests/fixtures/get_world_share/ch_2023.json`.
 
 ### `cmdCode=ALL` counts more than `TOTAL`
 
@@ -314,12 +340,14 @@ on 2024-02-02 and last on 2024-06-07. A dataset revised in the range counts.
 
 Probe: 2026-10-23, `data/v1/getDa`; sample `tests/fixtures/get_da/ch_published_2024.json`.
 
-### `getDa` refuses the spec's `EBSDMX`
+### `getDa` refuses the spec's `EBSDMX` and `BE5`
 
 `clCode=EBSDMX`, in the spec's enum for this operation, answers HTTP 400 with
-`"errorMessage": "The field clCode is invalid"`.
+`"errorMessage": "The field clCode is invalid"`, and `BE5`, in that enum too, answered so for
+Switzerland's 2023.
 
-Probe: 2026-10-23, `data/v1/getDa`; sample `tests/fixtures/get_da/services_ebsdmx.json`.
+Probe: 2026-10-23 and 2026-12-04, `data/v1/getDa`; samples
+`tests/fixtures/get_da/services_ebsdmx.json` and `tests/fixtures/get_da/ch_2023_cl_code_be5.json`.
 
 ### `getMetadata` honours `reporterCode` and `period`
 
@@ -387,18 +415,39 @@ Probe: 2026-10-28, `tools/v1/getTradeBalance` and `tools/v1/getBilateralData`; s
 `tests/fixtures/get_trade_balance/ch_world_2023_include_desc.json` and
 `tests/fixtures/get_bilateral_data/count_only_ch_us_exports_2023.json`.
 
+### The Tools refuse `BE4`, `BE5` and `EBSDMX`
+
+`clCode` `BE4`, `BE5` and `EBSDMX`, which the Tools spec's enum lists and the package's list
+of classifications lacks, answer HTTP 400 with `"errorMessage": "The field clCode is invalid"`
+on both Tools: Switzerland and the World in 2023 on getTradeBalance, Switzerland's exports to
+the USA on getBilateralData.
+
+Probe: 2026-12-04, `tools/v1/getTradeBalance` and `tools/v1/getBilateralData`; samples
+`tests/fixtures/get_trade_balance/ch_world_2023_cl_code_be4.json`,
+`tests/fixtures/get_trade_balance/ch_world_2023_cl_code_be5.json`,
+`tests/fixtures/get_trade_balance/ch_world_2023_cl_code_ebsdmx.json`,
+`tests/fixtures/get_bilateral_data/ch_us_exports_2023_cl_code_be4.json`,
+`tests/fixtures/get_bilateral_data/ch_us_exports_2023_cl_code_be5.json` and
+`tests/fixtures/get_bilateral_data/ch_us_exports_2023_cl_code_ebsdmx.json`.
+
 ### `getTradeBalance` answers every breakdown by default
 
 Switzerland and the World in 2023, `TOTAL`, without `breakdownMode` are 48 rows, every customs
 procedure and mode of transport; with `classic` the total row alone, its `primaryValueX`
 `419922543423.509`, `primaryValueM` `365372487609.004` and `primaryValueBal`, the spec's
-"X - M", `54550055814.504944`. `plus` was not sent. With `includeDesc` the `*ISO` and `*Desc`
-fields are filled, and no answer with rows was recorded without it. 1900 answers `count` 0 and
-no row, and thirteen periods HTTP 400 with "Maximum number of periods is 12".
+"X - M", `54550055814.504944`. `plus` answers the 48 rows of the default. With `includeDesc`
+the `*ISO` and `*Desc` fields are filled; without it the 48 rows carry the same values, those
+fields, `aggrLevel` and `isLeaf` `null`. `AG2` with `aggregateBy=cmdCode` and `classic`
+answers one row for each chapter, 96, `isAggregate` true, whose `primaryValueX` sum to the
+total's: no row of the product code `-2`, as `data/v1/get` answers. 1900 answers `count` 0
+and no row, and thirteen periods HTTP 400 with "Maximum number of periods is 12".
 
-Probe: 2026-10-28, `tools/v1/getTradeBalance`; samples
+Probe: 2026-10-28 and 2026-12-04, `tools/v1/getTradeBalance`; samples
 `tests/fixtures/get_trade_balance/ch_world_2023_include_desc.json`,
 `tests/fixtures/get_trade_balance/ch_world_2023_include_desc_breakdown_mode_classic.json`,
+`tests/fixtures/get_trade_balance/ch_world_2023_breakdown_mode_plus.json`,
+`tests/fixtures/get_trade_balance/ch_world_2023.json`,
+`tests/fixtures/get_trade_balance/ch_world_2023_ag2_aggregate_by_cmd_code.json`,
 `tests/fixtures/get_trade_balance/ch_world_1900_empty.json` and
 `tests/fixtures/get_trade_balance/ch_world_13_periods.json`.
 
@@ -406,14 +455,17 @@ Probe: 2026-10-28, `tools/v1/getTradeBalance`; samples
 
 Thirteen periods of Switzerland's exports to the USA answer 13 rows. `flowCode=M,X` answers
 HTTP 400 with `"ErrorMessage": "The field flowCode is invalid"`: one flow a call, the spec's
-enum, although its description reads "Multi value input should be in the form of csv". Only
-`X` was recorded. Every row is the total of every breakdown, `customsCode` `C00` and `motCode`
-0, and `includeDesc=true` changes nothing: the descriptions stay `null`.
+enum, although its description reads "Multi value input should be in the form of csv". `M`
+answers Switzerland's imports from the USA in 2023 as `X` answers its exports, one row,
+`primaryValue` `33040039793.519` beside the mirror `27872814191.0`. Every row is the total of
+every breakdown, `customsCode` `C00` and `motCode` 0, and `includeDesc=true` changes nothing:
+the descriptions stay `null`.
 
-Probe: 2026-10-28, `tools/v1/getBilateralData`; samples
+Probe: 2026-10-28 and 2026-12-04, `tools/v1/getBilateralData`; samples
 `tests/fixtures/get_bilateral_data/ch_us_exports_13_periods.json`,
 `tests/fixtures/get_bilateral_data/ch_us_2023_flow_code_m_x.json`,
-`tests/fixtures/get_bilateral_data/ch_us_exports_2023.json` and
+`tests/fixtures/get_bilateral_data/ch_us_exports_2023.json`,
+`tests/fixtures/get_bilateral_data/ch_us_imports_2023.json` and
 `tests/fixtures/get_bilateral_data/ch_us_exports_2023_include_desc.json`.
 
 ### The mirror and the note on a data gap
@@ -474,15 +526,18 @@ Probe: 2026-10-28, `public/v1/getComtradeReleases`; sample
 Without `period` it answers every period: Switzerland's are 64 annual rows, 1962 to 2025.
 Without `reporterCode` it answers every reporter: 2023 is 214 rows, a body of 85,113 bytes, the
 167 available rows first by reporter code and then the unavailable ones in an order that the
-recording does not explain, the USA, 842, the 161st. Monthly, `C/M` with `period=202301`, it
+recording does not explain, the USA, 842, the 161st. Without both it answers every reporter and
+every period whole, 12,575 rows in a body of 4,956,799 bytes, cut at no 500 rows; the answer
+passes the fixtures' cap of 256 KiB and is not kept. Monthly, `C/M` with `period=202301`, it
 answers one row with `month` 1, and an annual row carries `month` 52. `period=1900` answers
 HTTP 200 with `count` 0.
 
-Probe: 2026-10-28, `public/v1/getWorldShare`; samples
+Probe: 2026-10-28 and 2026-12-04, `public/v1/getWorldShare`; samples
 `tests/fixtures/get_world_share/ch_every_period.json`,
 `tests/fixtures/get_world_share/all_reporters_2023.json`,
 `tests/fixtures/get_world_share/ch_202301.json` and
-`tests/fixtures/get_world_share/ch_1900_empty.json`.
+`tests/fixtures/get_world_share/ch_1900_empty.json`. The answer of every reporter and every
+period kept no recording.
 
 ### The shares and the placeholder of an unavailable dataset
 
@@ -498,12 +553,13 @@ Probe: 2026-10-28, `public/v1/getWorldShare`; sample
 
 `period=recent`, which the spec lists, answered HTTP 500 with `count` -1 and an object in
 `error`, `{"error": "Something went wrong. Please try again or contact ..."}`, ending in UN
-Comtrade's address, on all three tries, with `reporterCode=757` and without: what it selects
-is unknown.
+Comtrade's address, on all four tries, with `reporterCode=757` and without, the last five
+weeks after the first: what it selects is unknown.
 
-Probe: 2026-10-28, `public/v1/getWorldShare`; samples
-`tests/fixtures/get_world_share/ch_recent.json` and
-`tests/fixtures/get_world_share/all_reporters_recent.json`. The other tries kept no answer.
+Probe: 2026-10-28 and 2026-12-04, `public/v1/getWorldShare`; samples
+`tests/fixtures/get_world_share/ch_recent.json`,
+`tests/fixtures/get_world_share/all_reporters_recent.json` and
+`tests/fixtures/get_world_share/ch_recent_tried_again.json`. The other tries kept no answer.
 
 ### A malformed period: HTTP 400 without a `Content-Type`
 

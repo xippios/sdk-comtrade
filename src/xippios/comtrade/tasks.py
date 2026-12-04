@@ -275,14 +275,14 @@ async def count_data_async(
     Args:
         type_code: ``"C"`` goods or ``"S"`` services.
         freq_code: ``"A"`` annual or ``"M"`` monthly.
-        cl_code: Product classification: ``"HS"`` (all HS editions as reported; prefer
-            it), an edition ``"H1"`` to ``"H5"``, SITC ``"SS"``, ``"S1"`` to ``"S4"``, BEC
-            ``"B4"``, ``"B5"``, for services EBOPS ``"EB"``, ``"EB02"``, ``"EB10"``,
-            ``"EB10S"``; also ``"BE"`` and ``"TM"``, which the spec lists and upstream
-            accepts. ``"H0"`` and ``"H6"`` are refused before the call, since upstream
-            answered them with HTTP 500 on every recorded try: ask for ``"HS"``, whose rows
-            carry the edition the reporter used, e.g. ``classification_code`` ``"H6"`` for
-            Switzerland 2023.
+        cl_code: Product classification: ``"HS"`` (all HS editions as reported), SITC
+            ``"SS"``, ``"S1"`` to ``"S4"``, BEC ``"B4"``, ``"B5"``, for services EBOPS
+            ``"EB"``, ``"EB02"``, ``"EB10"``, ``"EB10S"``; also ``"BE"`` and ``"TM"``, which
+            the spec lists and upstream accepts. ``"BE"`` and ``"EB10S"`` are unproven: no
+            recorded count found a row in them. An HS edition, ``"H0"`` to ``"H6"``, is
+            refused before the call, since upstream answered each with HTTP 500 where a
+            reporter used it: ask for ``"HS"``, whose rows carry the edition the reporter
+            used, e.g. ``classification_code`` ``"H6"`` for Switzerland 2023.
         reporter_code: Reporting areas as UN Comtrade's numeric codes, one or a list, e.g.
             ``"757"`` Switzerland, ``842`` USA, ``"276"`` Germany, ``"156"`` China,
             ``[757, 842]``, as ``list_reporters`` lists them. Some differ from ISO numeric
@@ -313,6 +313,7 @@ async def count_data_async(
         flow_code: Trade flows, one or a list: ``"X"`` exports, ``"M"`` imports,
             ``"RX"`` re-exports, ``"RM"`` re-imports, also ``"DX"``, ``"FM"``, ``"MIP"``,
             ``"MOP"``, ``"XIP"``, ``"XOP"``, ``"MIF"``, ``"XIF"``; e.g. ``["M", "X"]``.
+            ``"MIF"`` and ``"XIF"`` are unproven: no recorded count found a row in them.
         customs_code: Customs procedures, one or a list: ``"C00"`` the total, ``"C01"``
             clearance for home use, ``"C03"`` outright exportation. Omit for every
             procedure, one row each.
@@ -355,8 +356,6 @@ async def count_data_async(
         breakdown_mode=breakdown_mode,
         include_desc=include_desc,
     )
-    # AWAITS RECORDING (#29): the Args of cl_code and flow_code on the classifications and
-    # flows that count 0 so far, once the recordings settle them.
     await _check_cmd_codes(cl_code, cmd_code, every=True)
     sent = joined(request)
     answer = await api.get_count_only(**sent)
@@ -399,14 +398,14 @@ async def get_data_async(
     Args:
         type_code: ``"C"`` goods or ``"S"`` services.
         freq_code: ``"A"`` annual or ``"M"`` monthly.
-        cl_code: Product classification: ``"HS"`` (all HS editions as reported; prefer
-            it), an edition ``"H1"`` to ``"H5"``, SITC ``"SS"``, ``"S1"`` to ``"S4"``, BEC
-            ``"B4"``, ``"B5"``, for services EBOPS ``"EB"``, ``"EB02"``, ``"EB10"``,
-            ``"EB10S"``; also ``"BE"`` and ``"TM"``, which the spec lists and upstream
-            accepts. ``"H0"`` and ``"H6"`` are refused before the call, since upstream
-            answered them with HTTP 500 on every recorded try: ask for ``"HS"``, whose rows
-            carry the edition the reporter used, e.g. ``classification_code`` ``"H6"`` for
-            Switzerland 2023.
+        cl_code: Product classification: ``"HS"`` (all HS editions as reported), SITC
+            ``"SS"``, ``"S1"`` to ``"S4"``, BEC ``"B4"``, ``"B5"``, for services EBOPS
+            ``"EB"``, ``"EB02"``, ``"EB10"``, ``"EB10S"``; also ``"BE"`` and ``"TM"``, which
+            the spec lists and upstream accepts. ``"BE"`` and ``"EB10S"`` are unproven: no
+            recorded count found a row in them. An HS edition, ``"H0"`` to ``"H6"``, is
+            refused before the call, since upstream answered each with HTTP 500 where a
+            reporter used it: ask for ``"HS"``, whose rows carry the edition the reporter
+            used, e.g. ``classification_code`` ``"H6"`` for Switzerland 2023.
         reporter_code: Reporting areas as UN Comtrade's numeric codes, one or a list, e.g.
             ``"757"`` Switzerland, ``842`` USA, ``"276"`` Germany, ``"156"`` China,
             ``[757, 842]``, as ``list_reporters`` lists them. Some differ from ISO numeric
@@ -437,6 +436,7 @@ async def get_data_async(
         flow_code: Trade flows, one or a list: ``"X"`` exports, ``"M"`` imports,
             ``"RX"`` re-exports, ``"RM"`` re-imports, also ``"DX"``, ``"FM"``, ``"MIP"``,
             ``"MOP"``, ``"XIP"``, ``"XOP"``, ``"MIF"``, ``"XIF"``; e.g. ``["M", "X"]``.
+            ``"MIF"`` and ``"XIF"`` are unproven: no recorded count found a row in them.
         customs_code: Customs procedures, one or a list: ``"C00"`` the total, ``"C01"``
             clearance for home use, ``"C03"`` outright exportation. Omit for every
             procedure, one row each.
@@ -488,8 +488,6 @@ async def get_data_async(
         include_desc=include_desc,
         max_records=max_records,
     )
-    # AWAITS RECORDING (#29): the Args of cl_code and flow_code on the classifications and
-    # flows that count 0 so far, once the recordings settle them.
     await _check_cmd_codes(cl_code, cmd_code, every=True)
     sent = joined(request)
     counted = {name: value for name, value in sent.items() if name != "max_records"}
@@ -678,8 +676,8 @@ async def get_trade_balance_async(
             ``"TM"``, for services EBOPS ``"EB"``, ``"EB02"``, ``"EB10"``, ``"EB10S"``.
             The Tools spec lists ``HS``, ``S1`` to ``S4``, ``BE4``, ``BE5``, ``EB``,
             ``EB02``, ``EB10`` and ``EBSDMX``; ``BE4``, ``BE5`` and ``EBSDMX`` are not in
-            the package's list (upstream refused ``BE5`` on ``data/v1/get`` and
-            ``EBSDMX`` on ``getDa``) and are refused before the call.
+            the package's list, and both Tools answered each with HTTP 400, "The field
+            clCode is invalid", so they are refused before the call.
         reporter_code: Reporting areas as UN Comtrade's numeric codes, one or a list,
             e.g. ``"757"`` Switzerland, ``842`` USA, ``"276"`` Germany, ``"156"`` China,
             ``[757, 842]``, as ``list_reporters`` lists them. Some differ from ISO numeric
@@ -710,17 +708,19 @@ async def get_trade_balance_async(
         aggregate_by: Upstream parameters to aggregate the results over, one or a list
             from ``cmdCode``, ``period``, ``partnerCode``, ``partner2Code``,
             ``reporterCode``, ``customsCode``, ``motCode``, e.g. ``"cmdCode"``; sent on as
-            given (not recorded on this operation; on ``get_data`` the aggregated
-            parameters come back as ``-2``).
+            given. With ``cmd_code`` ``"AG2"`` and ``"cmdCode"`` upstream answered one row
+            for each chapter, 96 for Switzerland's 2023, summing to the total, where
+            ``get_data`` answers the aggregated parameters as ``-2``.
         breakdown_mode: Omitted, upstream's default: every customs procedure, mode of
             transport and second partner, one row each. ``"classic"``: the total row only
             (``customs_code`` ``"C00"``, ``mot_code`` 0, ``partner2_code`` 0). ``"plus"``,
-            the spec's other value, gives every breakdown on ``get_data``.
+            the spec's other value, answers the same rows as the default.
         include_desc: Upstream's ``includeDesc``, "Include descriptions of data
             variables": with it the recorded rows have ``reporter_iso``/``reporter_desc``,
             the partner and second partner ones, ``cmd_desc``, ``customs_desc``,
             ``mot_desc``, the quantity unit abbreviations, ``aggr_level`` and ``is_leaf``
-            filled; no answer with rows was recorded without it.
+            filled; without it the same rows and values come back with those fields
+            ``None``.
     """
     request = validate_trade_balance(
         type_code,
@@ -791,8 +791,8 @@ async def get_bilateral_data_async(
             ``"TM"``, for services EBOPS ``"EB"``, ``"EB02"``, ``"EB10"``, ``"EB10S"``.
             The Tools spec lists ``HS``, ``S1`` to ``S4``, ``BE4``, ``BE5``, ``EB``,
             ``EB02``, ``EB10`` and ``EBSDMX``; ``BE4``, ``BE5`` and ``EBSDMX`` are not in
-            the package's list (upstream refused ``BE5`` on ``data/v1/get`` and
-            ``EBSDMX`` on ``getDa``) and are refused before the call.
+            the package's list, and both Tools answered each with HTTP 400, "The field
+            clCode is invalid", so they are refused before the call.
         reporter_code: Reporting areas as UN Comtrade's numeric codes, one or a list,
             e.g. ``"757"`` Switzerland, ``842`` USA, ``"276"`` Germany, ``"156"`` China,
             ``[757, 842]``, as ``list_reporters`` lists them. Some differ from ISO numeric
@@ -812,8 +812,9 @@ async def get_bilateral_data_async(
             is fetched once per process, without the key, and not for ``"TOTAL"`` or
             ``"AG1"`` to ``"AG6"``. ``"BE"`` and ``"TM"`` have no file, so their codes are
             checked by shape alone.
-        flow_code: One trade flow, never a list: ``"X"`` exports or ``"M"`` imports;
-            upstream refuses both in one call (``"M,X"``), so call once per flow.
+        flow_code: One trade flow, never a list: ``"X"`` exports or ``"M"`` imports,
+            each answered with its mirror; upstream refuses both in one call (``"M,X"``),
+            so call once per flow.
         include_desc: Upstream's ``includeDesc``, sent on as given: the recorded answers
             carry no descriptions with or without it (the ``*_iso`` and ``*_desc`` fields
             stay ``None``); ``list_reporters`` and ``list_partners`` name the codes.
@@ -895,12 +896,13 @@ async def get_world_share_async(
             ``"757"`` Switzerland, ``"842"`` USA, ``"156"`` China, ``[757, 842]``. Omit for
             every reporter (214 rows for 2023, annual goods).
         period: Years ``"2023"`` (annual) or months ``"202301"`` (monthly), one or a
-            list, e.g. ``["2022", "2023"]``. The spec also lists ``"recent"``, which is
-            accepted alone, but upstream answered it with HTTP 500 on all three recorded
-            tries, with and without a reporter: the client makes 4 attempts (3 retries) on a
-            5xx and then raises ``UpstreamError``, and what ``"recent"`` selects is
-            unknown, so name the periods. Omit for every period (64 annual rows for
-            Switzerland, 1962 to 2025).
+            list, e.g. ``["2022", "2023"]``. ``"recent"``, which the spec lists, is refused
+            before the call, since upstream answered it with HTTP 500 on every recorded try,
+            with and without a reporter: name the periods. A month with ``freq_code``
+            ``"A"`` or a year with ``"M"`` is refused before the call, since upstream
+            answers either with no row. Omit for every period (64 annual rows for
+            Switzerland, 1962 to 2025); omitted with ``reporter_code``, upstream answers
+            every reporter and every period, 12,575 rows, about 5 MB, uncut.
     """
     request = validate_world_share(type_code, freq_code, reporter_code=reporter_code, period=period)
     answer = await api.get_world_share(**joined(request))

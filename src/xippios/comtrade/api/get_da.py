@@ -6,8 +6,8 @@ Reference: ``docs/upstream/apidocs/comtrade.json``, operation ``getDa`` (operati
 period in the classification it reported. What upstream answers stands in
 ``docs/upstream/OBSERVED.md`` under "Availability, metadata and the release pipeline": one
 dataset for each reporter and period, more than 12 periods answered, ``publishedDateFrom``
-and ``publishedDateTo`` keeping a dataset revised in the range, and ``clCode`` ``EBSDMX``, in
-the spec's enum for this operation, refused with HTTP 400.
+and ``publishedDateTo`` keeping a dataset revised in the range, and ``clCode`` ``EBSDMX`` and
+``BE5``, in the spec's enum for this operation, refused with HTTP 400.
 """
 
 from xippios.core import Answer

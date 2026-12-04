@@ -201,48 +201,61 @@ def _refused(first: str, rest: str = "") -> InvalidRequestError:
     return InvalidRequestError(f"{first}. {_UNSENT}{' ' + rest if rest else ''}", source=SOURCE)
 
 
-# AWAITS RECORDING (#28, #29, #31, #75): UNANSWERED_PERIODS, TOOLS_CL_CODES, WORLD_SHARE_CUT
-# and the validators of UNANSWERED_FREQUENCIES but validate_get hold the state before the
-# recordings of scripts/record_values.py that settle them.
-
 UNANSWERED_FREQUENCIES: Mapping[str, frozenset[tuple[str, str]]] = {
     "validate_get": frozenset({("A", "M"), ("M", "A")}),
+    "validate_world_share": frozenset({("A", "M"), ("M", "A")}),
 }
 """For each validator, the pairs of ``freq_code`` and the frequency a period's form implies
 that its operations do not answer with data, each refused before the call: ``("A", "M")`` is a
 month with ``A``.
 
 A month, ``YYYYMM``, implies ``M`` and a year, ``YYYY``, ``A``; the refusal names the frequency
-the period implies (https://github.com/xippios/sdk-comtrade/issues/31). ``data/v1/get``
-answered both pairs with HTTP 200 and no row for Switzerland's exports, which ``A`` with the
-year answers (``docs/upstream/OBSERVED.md``, "A month with ``A`` and a year with ``M`` answer
-no row"), so ``validate_get`` refuses them; a validator without its own recording refuses
-none.
+the period implies (https://github.com/xippios/sdk-comtrade/issues/31). ``data/v1/get`` and
+``public/v1/getWorldShare`` answered both pairs with HTTP 200 and no row for Switzerland,
+which ``A`` with the year answers (``docs/upstream/OBSERVED.md``, "A month with ``A`` and a
+year with ``M`` answer no row"), so ``validate_get`` and ``validate_world_share`` refuse
+them; a validator without its own recording, of ``getDa``, ``getMetadata`` or the Tools,
+refuses none.
 """
 
-UNANSWERED_CL_CODES: Mapping[str, str] = {"H6": "HS", "H0": "HS"}
+UNANSWERED_CL_CODES: Mapping[str, str] = {
+    "H0": "HS",
+    "H1": "HS",
+    "H2": "HS",
+    "H3": "HS",
+    "H4": "HS",
+    "H5": "HS",
+    "H6": "HS",
+}
 """The classifications that ``data/v1/get`` answers with HTTP 500, each with the one to ask
-instead, refused before the call by ``count_data`` and ``get_data``: ``H6`` answered HTTP 500
-to every try (https://github.com/xippios/sdk-comtrade/issues/28; ``docs/upstream/OBSERVED.md``,
-"The classification ``H6`` answers HTTP 500"), while the rows of ``HS`` name ``H6`` where a
-reporter used it, and ``H0`` answered HTTP 500 for one reporter as for every reporter
-(https://github.com/xippios/sdk-comtrade/issues/29; "``H0`` answers HTTP 500 for one reporter
-too").
+instead, refused before the call by ``count_data`` and ``get_data``: every HS edition.
+``H6`` answered HTTP 500 to every try (https://github.com/xippios/sdk-comtrade/issues/28;
+``docs/upstream/OBSERVED.md``, "The classification ``H6`` answers HTTP 500"), and ``H0`` to
+``H5`` each where a reporter used it, while they counted 0 with HTTP 200 where it did not
+(https://github.com/xippios/sdk-comtrade/issues/29; "An HS edition answers HTTP 500 where a
+reporter used it"). The rows of ``HS`` name the edition each reporter used.
 """
 
-UNANSWERED_PERIODS: tuple[str, ...] = ()
+UNANSWERED_PERIODS: tuple[str, ...] = ("recent",)
 """The words of ``getWorldShare``'s ``period`` that it answers with HTTP 500, refused before
-the call by ``get_world_share`` (https://github.com/xippios/sdk-comtrade/issues/28)."""
+the call by ``get_world_share``: ``recent``, which the spec lists, answered HTTP 500 to every
+try (https://github.com/xippios/sdk-comtrade/issues/28; ``docs/upstream/OBSERVED.md``,
+"``period=recent`` answers HTTP 500")."""
 
 TOOLS_CL_CODES: tuple[str, ...] = ()
 """The classifications of the Tools spec's ``clCode`` enum that the packaged list lacks and
 both Tools answered, taken by ``get_trade_balance`` and ``get_bilateral_data`` alone; none
-has a classification file (https://github.com/xippios/sdk-comtrade/issues/29)."""
+has a classification file (https://github.com/xippios/sdk-comtrade/issues/29). None: both
+Tools answered ``BE4``, ``BE5`` and ``EBSDMX`` with HTTP 400 (``docs/upstream/OBSERVED.md``,
+"The Tools refuse ``BE4``, ``BE5`` and ``EBSDMX``")."""
 
 WORLD_SHARE_CUT: int | None = None
 """The rows at which ``getWorldShare`` cuts an answer of every reporter and every period, so
 that a call without ``reporter_code`` and ``period`` is refused before it is sent; ``None``
-where no recording shows the answer cut (https://github.com/xippios/sdk-comtrade/issues/75)."""
+where no recording shows the answer cut (https://github.com/xippios/sdk-comtrade/issues/75).
+``None``: the answer of every reporter and every period came back whole, 12,575 rows
+(``docs/upstream/OBSERVED.md``, "``getWorldShare`` answers one row for each reporter and
+period")."""
 
 FILTERING_MOS_CODES: tuple[str, ...] = ("0", "1", "2", "3", "4")
 """The values of ``mosCode`` that a recording shows filtering, the ones ``mos_code`` takes.
