@@ -57,7 +57,7 @@ from xippios.comtrade.codes import (
     REPORTERS,
     TYPE_CODES,
 )
-from xippios.comtrade.errors import MAX_PERIODS, RECORD_LIMIT, over_mcp
+from xippios.comtrade.errors import MAX_PERIODS, RECORD_LIMIT, SERIES, over_mcp
 from xippios.comtrade.models import (
     AggregateByValue,
     BreakdownModeValue,
@@ -94,6 +94,7 @@ __all__ = [
     "WORLD_SHARE_CUT",
     "Codes",
     "TextCodes",
+    "calls_of",
     "check_cmd_codes",
     "classification_files",
     "file_cmd_codes",
@@ -491,7 +492,15 @@ def _check_areas(argument: str, value: Codes | None, kind: str) -> None:
     )
 
 
-def _check_period(value: Codes | None, *, max_periods: int | None = MAX_PERIODS) -> None:
+def _check_period(
+    value: Codes | None, *, max_periods: int | None = MAX_PERIODS, series: bool = False
+) -> None:
+    """Refuse the first period of no year's or month's shape, then more periods than allowed.
+
+    ``series`` takes up to ``SERIES.value`` periods, the ceiling in force, which core's check
+    refuses past it, saying that nothing was sent and, below 120, naming ``--split-periods``;
+    else ``max_periods`` bounds them, ``None`` for no bound.
+    """
     if value is None:
         return
     members = _members("period", value)
@@ -501,11 +510,52 @@ def _check_period(value: Codes | None, *, max_periods: int | None = MAX_PERIODS)
                 f"period {member!r} is neither a year (YYYY, e.g. '2023') nor a month "
                 "(YYYYMM, e.g. '202305')"
             )
-    if max_periods is not None and len(members) > max_periods:
+    if series:
+        SERIES.check(len(members))
+    elif max_periods is not None and len(members) > max_periods:
         raise _refused(
             f"period lists {len(members)} periods; UN Comtrade takes at most {MAX_PERIODS} per "
             "call, so split the query by period"
         )
+
+
+def calls_of(period: Codes | None) -> list[list[str | int]]:
+    """The periods of ``period`` in the calls ``get_data`` sends them in, ``MAX_PERIODS`` each.
+
+    In the caller's order and form, ``[]`` for no period and one call for at most
+    ``MAX_PERIODS``. A validator checked ``period`` before.
+    """
+    if period is None:
+        return []
+    members = _members("period", period)
+    return [members[start : start + MAX_PERIODS] for start in range(0, len(members), MAX_PERIODS)]
+
+
+_SUMS_EACH_CALL = "names period, which UN Comtrade would sum within each call apart"
+"""What ``aggregate_by`` with ``period`` does to the calls of more than ``MAX_PERIODS`` periods."""
+
+_CAPS_EACH_CALL = "would cap the rows of each call apart"
+"""What ``max_records`` does to the calls of more than ``MAX_PERIODS`` periods."""
+
+
+def _check_one_call(
+    argument: str, value: object, period: Codes | None, does: str, instead: str
+) -> None:
+    """Refuse ``argument`` beside more periods than one call takes: one call alone answers it.
+
+    ``get_data`` sends more than ``MAX_PERIODS`` periods in calls of ``MAX_PERIODS``, and
+    ``does`` says what the argument does to each call apart, which no answer of the calls
+    together would show; ``instead`` closes the refusal.
+    """
+    calls = calls_of(period)
+    if value is None or len(calls) < 2:
+        return
+    periods = sum(len(call) for call in calls)
+    raise _refused(
+        f"{argument} {value!r} {does}, and {periods} periods go in {len(calls)} calls of at most "
+        f"{MAX_PERIODS}",
+        f"Ask for at most {MAX_PERIODS} periods, or {instead}.",
+    )
 
 
 def _check_frequency(freq_code: str, period: Codes | None) -> None:
@@ -687,6 +737,7 @@ def validate_get(
     breakdown_mode: str | None = None,
     include_desc: bool | None = None,
     max_records: int | None = None,
+    series: bool = False,
 ) -> dict[str, Any]:
     """Check the arguments of a ``data/v1/get`` call before anything is sent.
 
@@ -696,8 +747,11 @@ def validate_get(
     keywords of a product code (``EVERY_CMD_CODE``), a period against ``freq_code`` by
     ``UNANSWERED_FREQUENCIES``, a classification against
     ``UNANSWERED_CL_CODES``, ``mos_code`` against ``FILTERING_MOS_CODES`` and ``max_records``
-    from 1 to ``RECORD_LIMIT``. Values are never rewritten. The checks run in the order of the
-    arguments and the first problem ends them.
+    from 1 to ``RECORD_LIMIT``. ``period`` takes at most ``MAX_PERIODS`` periods, one call's,
+    and with ``series``, ``get_data``'s, up to ``SERIES.value``, sent in calls of
+    ``MAX_PERIODS``: past one call, an ``aggregate_by`` that names ``period`` and a
+    ``max_records`` are refused, since each would act on every call apart. Values are never
+    rewritten. The checks run in the order of the arguments and the first problem ends them.
 
     Returns:
         The arguments that are set, under the task's parameter names, in signature order,
@@ -714,7 +768,7 @@ def validate_get(
     _check_list("cl_code", cl_code, "clCode")
     _check_answered_cl_code(cl_code)
     _check_areas("reporter_code", reporter_code, "reporter")
-    _check_period(period)
+    _check_period(period, series=series)
     _check_frequency(freq_code, period)
     _check_areas("partner_code", partner_code, "partner")
     _check_areas("partner2_code", partner2_code, "partner")
@@ -724,8 +778,13 @@ def validate_get(
     _check_list("mot_code", mot_code, "motCode")
     _check_mos_code(mos_code)
     _check_list("aggregate_by", aggregate_by, "aggregateBy")
+    if aggregate_by is not None and "period" in _members("aggregate_by", aggregate_by):
+        _check_one_call(
+            "aggregate_by", aggregate_by, period, _SUMS_EACH_CALL, "leave period out of it"
+        )
     _check_list("breakdown_mode", breakdown_mode, "breakdownMode")
     _check_max_records(max_records)
+    _check_one_call("max_records", max_records, period, _CAPS_EACH_CALL, "leave it out")
     return _set(
         type_code=type_code,
         freq_code=freq_code,

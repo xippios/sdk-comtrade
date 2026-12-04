@@ -16,8 +16,10 @@ src/xippios/comtrade/
   _client.py       also the daily quota's policy, CACHE_LIFETIMES, the cache's lifetime of
                    each path prefix, and READ_TIMEOUT, the one read timeout of 180 s
   errors.py        RECORD_LIMIT, MAX_PERIODS, NARROW, what closes core's QueryTooLarge after
-                   get_data's count, and over_mcp, which names a task's MCP tool in a refusal;
-                   no error class of its own
+                   get_data's count, over_mcp, which names a task's MCP tool in a refusal, and
+                   SERIES, core's Ceiling of get_data's periods, 120 and MCP_SERIES_PERIODS on
+                   the MCP server, whose two hooks for --split-periods tasks.py declares; no
+                   error class of its own
   codes.py         the packaged lists that name a code, each declared once, PackagedList.codes:
                    REPORTERS, PARTNERS and the lists of the rows' customs, transport, supply,
                    quantity unit and frequency codes, which models.py marks with NamedBy and
@@ -36,7 +38,7 @@ src/xippios/comtrade/
                    TOOLS_CL_CODES, WORLD_SHARE_CUT and FILTERING_MOS_CODES; EVERY_CMD_CODE,
                    the ALL that validate_get alone takes; Codes and TextCodes, one code or a
                    list of them, and joined(), which sends a list as UN Comtrade's
-                   comma-separated text;
+                   comma-separated text; calls_of(), get_data's periods in calls of 12;
                    and the checks run before a call, each refusing the first problem:
                    validate_get(), validate_datasets(), validate_trade_balance(),
                    validate_bilateral_data(), validate_world_share(),

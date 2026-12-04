@@ -7,20 +7,18 @@ answers already. The requests that earlier runs recorded are answered there and 
 list; ``REQUESTS`` holds those of the last run, answered by their own recordings, until a
 next run replaces them:
 
-- 8 with the key, a month with ``freqCode=A`` and a year with ``freqCode=M`` for Switzerland
-  on each operation behind the tasks of https://github.com/xippios/sdk-comtrade/issues/31
-  that ``data/v1/get`` and ``public/v1/getWorldShare`` do not answer for: ``data/v1/getDa``,
-  ``data/v1/getMetadata``, ``tools/v1/getTradeBalance`` and ``tools/v1/getBilateralData``,
-  each the query of its recording of Switzerland's 2023 with the period and the frequency
-  changed. An answer with data shows that the operation takes the pair, and one without data
-  that the package refuses it before the call.
+- 4 with the key, the requests that ``get_data`` sends for Switzerland's exports to the World
+  over the 14 years ``SERIES_YEARS``, all goods, the total row (``breakdownMode=classic``), of
+  https://github.com/xippios/sdk-comtrade/issues/36: the counts of its two calls, the first
+  12 years and the last 2, then the data of each, in the order the task sends them. The
+  answers are the recordings that the task's replay over 14 years is served with.
 
-That is ``LIMIT``, 8 requests: ``KEYED``, 8, with the key in ``COMTRADE_API_KEY``, which the
+That is ``LIMIT``, 4 requests: ``KEYED``, 4, with the key in ``COMTRADE_API_KEY``, which the
 run checks by name before it starts and never reads, and ``KEYLESS``, 0, without it. Each is
 sent by core's ``send_once`` through this package's client and its quota policy: once, never
 retried, never answered from the cache and never stored in it (sdk-core ADR-0066, decision
-3). So a run makes at most 8 attempts, all keyed. Each query is built as the package's
-wrappers build it, by their ``UPSTREAM_NAMES``.
+3). So a run makes at most 4 attempts, all keyed. Each query is built as the package's
+wrappers build it, by their ``UPSTREAM_NAMES``, a count with ``countOnly=true`` after them.
 
 The client spaces the starts of its requests 1.5 s apart, which leaves a request that
 follows a slow answer closer to it: an HTTP 429 was stored 0.26 s after the slow HTTP 500
@@ -58,14 +56,9 @@ from xippios.core.testing import fixture_from_response, fixture_path, send_once,
 
 from xippios.comtrade._client import API_KEY_ENV, BASE_URL, RATE_LIMIT, client
 from xippios.comtrade.api._query import upstream_query
-from xippios.comtrade.api.get_bilateral_data import ENDPOINT as BILATERAL
-from xippios.comtrade.api.get_bilateral_data import UPSTREAM_NAMES as BILATERAL_NAMES
-from xippios.comtrade.api.get_da import ENDPOINT as GET_DA
-from xippios.comtrade.api.get_da import UPSTREAM_NAMES as GET_DA_NAMES
-from xippios.comtrade.api.get_metadata import ENDPOINT as GET_METADATA
-from xippios.comtrade.api.get_metadata import UPSTREAM_NAMES as GET_METADATA_NAMES
-from xippios.comtrade.api.get_trade_balance import ENDPOINT as TRADE_BALANCE
-from xippios.comtrade.api.get_trade_balance import UPSTREAM_NAMES as TRADE_BALANCE_NAMES
+from xippios.comtrade.api.get import ENDPOINT as GET
+from xippios.comtrade.api.get import UPSTREAM_NAMES as GET_NAMES
+from xippios.comtrade.params import calls_of
 
 
 @dataclasses.dataclass(frozen=True)
@@ -73,11 +66,11 @@ class Request:
     """One request of a run and the fixture its answer is kept as.
 
     Attributes:
-        issue: The public issue of sdk-comtrade whose question the answer settles, e.g. 31.
+        issue: The public issue of sdk-comtrade whose question the answer settles, e.g. 36.
         wrapper: The fixture's directory, its operation's wrapper (conventions §10), e.g.
-            ``"get_da"``.
-        case: The fixture's name, e.g. ``"ch_freq_code_a_period_202301"``.
-        path: The request's path, e.g. ``"/data/v1/getDa/C/A/HS"``.
+            ``"get"``.
+        case: The fixture's name, e.g. ``"count_ch_exports_2010_to_2021_classic"``.
+        path: The request's path, e.g. ``"/data/v1/get/C/A/HS"``.
         params: Its query, in upstream's spelling and order.
         keyed: Whether the key is sent; the public operations go without it.
         settles: What its answer settles.
@@ -96,56 +89,56 @@ class Request:
     probes_500: bool = False
 
 
-def _request(wrapper: str, case: str, path: str, names: dict[str, str], **query: Any) -> Request:
-    """A keyed request of #31 on ``path``, its query spelled by the wrapper's ``names``."""
-    return Request(
-        31, wrapper, case, path, upstream_query(names, **query), True,
-        f"whether {path.split('/')[3]} answers {query['period']} with freqCode "
-        f"{path.split('/')[-2]} with data",
-    )  # fmt: skip
+CH_WORLD_EXPORTS = {
+    "reporter_code": "757",
+    "partner_code": "0",
+    "cmd_code": "TOTAL",
+    "flow_code": "X",
+    "breakdown_mode": "classic",
+}
+"""Switzerland's exports to the World, all goods, the total row alone: one row a year, the
+query of the recorded ``data/v1/get`` answer of 2023 (``ch_exports_2023_breakdown_mode_classic``)
+without its period."""
+
+SERIES_YEARS = tuple(str(year) for year in range(2010, 2024))
+"""The 14 years of the series, 2010 to 2023: two calls, of 12 years and of 2."""
 
 
-CH = {"reporter_code": "757"}
-"""Switzerland, the reporter of every request."""
-
-TOOLS_CH_WORLD = {**CH, "partner_code": "0", "cmd_code": "TOTAL", "breakdown_mode": "classic"}
-"""Switzerland and the World, all goods, the total row: the query of the recorded
-``getTradeBalance`` answer of 2023 (``ch_world_2023_include_desc_breakdown_mode_classic``)."""
-
-TOOLS_CH_US = {**CH, "partner_code": "842", "cmd_code": "TOTAL", "flow_code": "X"}
-"""Switzerland's exports to the USA, all goods: the query of the recorded ``getBilateralData``
-answer of 2023 (``ch_us_exports_2023``)."""
-
-PAIRS = (("A", "202301", "a_period_202301"), ("M", "2023", "m_period_2023"))
-"""The frequency, the period that does not match it and the fixture's words for them."""
-
-OPERATIONS = (
-    ("get_da", "ch", GET_DA, GET_DA_NAMES, CH),
-    ("get_metadata", "ch", GET_METADATA, GET_METADATA_NAMES, CH),
-    ("get_trade_balance", "ch_world", TRADE_BALANCE, TRADE_BALANCE_NAMES, TOOLS_CH_WORLD),
-    ("get_bilateral_data", "ch_us_exports", BILATERAL, BILATERAL_NAMES, TOOLS_CH_US),
-)
-"""Each operation asked: its wrapper, the fixture's word for the query, its endpoint, its
-``UPSTREAM_NAMES`` and the query without the period."""
-
-REQUESTS: tuple[Request, ...] = tuple(
-    _request(
-        wrapper, f"{word}_freq_code_{pair}", f"/{endpoint}/C/{freq_code}/HS", names,
-        **query, period=period,
+def _series_request(call: Sequence[str | int], *, count: bool) -> Request:
+    """The keyed request of #36 that ``get_data`` sends for one call: its count, or its data."""
+    years = f"{call[0]}_to_{call[-1]}"
+    query = upstream_query(
+        GET_NAMES, **CH_WORLD_EXPORTS, period=",".join(str(period) for period in call)
     )
-    for wrapper, word, endpoint, names, query in OPERATIONS
-    for freq_code, period, pair in PAIRS
-)  # fmt: skip
-"""Each request of a run, in the order it is sent: by operation, ``A`` with a month first."""
+    return Request(
+        36,
+        "get",
+        f"count_ch_exports_{years}_classic" if count else f"ch_exports_{years}_classic",
+        f"/{GET}/C/A/HS",
+        {**query, "countOnly": "true"} if count else query,
+        True,
+        f"{'the count' if count else 'the data'} of {call[0]} to {call[-1]}, one call of "
+        f"get_data over {len(SERIES_YEARS)} years",
+    )
 
-LIMIT = 8
+
+CALLS = calls_of(list(SERIES_YEARS))
+"""The calls that ``get_data`` sends the 14 years in, as the package splits them."""
+
+REQUESTS: tuple[Request, ...] = (
+    *(_series_request(call, count=True) for call in CALLS),
+    *(_series_request(call, count=False) for call in CALLS),
+)
+"""Each request of a run, in the order ``get_data`` sends them: every count, then each data."""
+
+LIMIT = 4
 """The most requests a run sends, each once: ``REQUESTS``."""
 
-KEYED = 8
+KEYED = 4
 """The requests that send the key: all of them."""
 
 KEYLESS = 0
-"""The requests without the key: none, since each operation asked takes the key."""
+"""The requests without the key: none, since ``data/v1/get`` takes the key."""
 
 PACE = 60 / RATE_LIMIT.per_minute
 """The seconds the run waits after an answer before its next request: the client's 1.5 s,

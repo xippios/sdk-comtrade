@@ -46,12 +46,14 @@ public issue:
   before it is sent, since UN Comtrade offers no count on the Tools to check a query's size
   first (https://github.com/xippios/sdk-comtrade/issues/72).
 
-What the package adds is the count before `get_data`, the check of each code against the
-packaged lists, and of each product code against its classification file, before a keyed
-request and the names of the codes in `meta.names`. It fixes no
-filter, ranks nothing and joins no series for the caller: the five tasks of 0.3.0 that did
-left in 0.4.0, and the query of each stays one `get_data` or `get_bilateral_data` call with
-the arguments that it fixed. What the package observed of UN Comtrade that its documentation
+What the package adds is the count before `get_data`, the calls of 12 periods that
+`get_data` sends a longer list of periods in, joining their rows, the check of each code
+against the packaged lists, and of each product code against its classification file, before
+a keyed request and the names of the codes in `meta.names`. It fixes no filter and ranks
+nothing for the caller, and joins no series but the calls of one `get_data` call: the five
+tasks of 0.3.0 that fixed a filter, ranked or joined a series of their own left in 0.4.0, and
+the query of each stays one `get_data` or `get_bilateral_data` call with the arguments that
+it fixed. What the package observed of UN Comtrade that its documentation
 does not say, each note with its probe, stands in `docs/upstream/OBSERVED.md`.
 
 ## Install
@@ -190,10 +192,31 @@ above 100,000 raises core's `QueryTooLarge`
 (`xippios.core.QueryTooLarge`) with the count before any data is fetched, because upstream
 would cut the answer at 100,000 rows without saying so; `meta.total` is the count. With
 `max_records`, upstream's `maxRecords`, the count still comes first, a count above it is no
-refusal, and a note says that the rows are a sample of the query. `count_data` and
-`get_data` take `mos_code`, a service's mode of supply, `"0"` to `"4"`, the values a
-recording shows filtering, and refuse any other before the call. The
-client keeps the reference files for the life of the process and the keyed answers for
+refusal, and a note says that the rows are a sample of the query.
+
+UN Comtrade takes at most 12 periods a call, and `get_data` takes up to 120: it sends a
+longer list in calls of 12, in the order given, and counts every call before it fetches any,
+so a total above 100,000 raises `QueryTooLarge` with each call's count before any data is
+fetched, and a call that counts 0 is not fetched. The rows come call after call, each call's
+in upstream's order.
+
+`meta.total` stays `None`, since no count of UN Comtrade's counts the
+whole list, and `meta.notes` names the periods that no row holds: a period that UN Comtrade
+has not released answers no row, as a period without trade does. A call after the first that
+fails raises its error naming the periods answered before it, and nothing is returned.
+`aggregate_by` naming `period` and `max_records`, which one call alone answers, are refused
+before any request past 12 periods; `count_data` and `get_trade_balance` take 12.
+
+```python
+years = [str(year) for year in range(2010, 2024)]  # 14 years: calls of 12 and of 2
+series = get_data("C", "A", "HS", **{**query, "period": years}, breakdown_mode="classic")
+sorted(row.period for row in series.data)  # one total row a year, '2010' to '2023'
+series.meta.total, series.meta.notes  # None, and [] where every year holds a row
+```
+
+`count_data` and `get_data` take `mos_code`, a service's mode of supply, `"0"` to `"4"`, the
+values a recording shows filtering, and refuse any other before the call. The client keeps
+the reference files for the life of the process and the keyed answers for
 five minutes, so a repeated call spends no call of the daily quota. A free key allows 1
 call per second and 500 calls per day, and `countOnly` calls count; the client spaces
 calls 1.5 s apart (upstream's gateway refuses some calls spaced exactly 1 s apart) and
@@ -225,8 +248,11 @@ classification is larger (8,262 HS codes), so its note says to search. All three
 same cap too, so one period for every reporter (214 rows for 2023) reaches the agent
 whole; its note says to narrow by `reporter_code` or `period`. A filter of several values
 takes a JSON array, `{"reporter_code": [757, 842]}`. `--http` serves streamable HTTP
-instead of stdio. The FastAPI router serves each task at `/comtrade/<task>`, as a `GET`
-with query parameters, or as a `POST` with a JSON body where the task takes a list.
+instead of stdio. `--split-periods PERIODS`, 1 to 120 and 24 by default, is the most periods
+one `comtrade_get_data` call takes, at most 5 keyed requests in 20 attempts at 24, two calls
+of 12; the setting holds for the whole process. The FastAPI router serves each task at
+`/comtrade/<task>`, as a `GET` with query parameters, or as a `POST` with a JSON body where
+the task takes a list.
 
 ## Status
 
