@@ -1106,7 +1106,7 @@ def validate_preview(
     _check_list("freq_code", freq_code, "freqCode")
     _check_list("cl_code", cl_code, "clCode")
     _check_areas("reporter_code", reporter_code, "reporter")
-    _check_period(period)
+    _check_period(period, max_periods=None)
     _check_one("period", period, "period")
     _check_frequency(freq_code, period)
     _check_areas("partner_code", partner_code, "partner")
