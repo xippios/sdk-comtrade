@@ -487,11 +487,17 @@ def test_the_keyword_arguments_stand_in_the_specs_one_order() -> None:
 
 
 def test_get_data_states_its_two_requests_retries_counted() -> None:
-    """A task of several requests states their bound (sdk-core ADR-0061, decision 8)."""
-    description = " ".join((inspect.getdoc(tasks.get_data) or "").split("\n\nArgs:")[0].split())
-    assert "One call sends two requests" in description
+    """A task of several requests states their bound (sdk-core ADR-0061, decision 8).
+
+    The two are keyed; a product code's classification file, fetched without the key once
+    per process, is stated where ``cmd_code`` is explained.
+    """
+    description, _, arguments = (inspect.getdoc(tasks.get_data) or "").partition("\n\nArgs:")
+    description = " ".join(description.split())
+    assert "One call sends two keyed requests" in description
     assert "each tried at most 4 times, so at most 8" in description
     assert config.retry.max_attempts == 4
+    assert "the file is fetched once per process, without the key" in " ".join(arguments.split())
 
 
 def test_get_data_refuses_over_the_limit_before_fetching(
@@ -778,9 +784,13 @@ async def test_wildcard_product_codes_are_counted_upstream(replay_fixture: Repla
     assert response.count == 113
 
 
-def test_wildcards_pass_validation(replay_fixture: ReplayFixture) -> None:
-    replay_fixture("get", "count_cmd_code_wildcard", match_params=COUNT_ONLY)
-    assert tasks.count_data(**{**CH_EXPORTS_2023, "cmd_code": "27??"}).data == 113
+def test_wildcards_pass_validation() -> None:
+    """The check by shape takes ``27??``; the task's check of the file follows it.
+
+    ``HS.json`` is not recorded, being about 2 MB; the tests over ``B4.json`` below show the
+    task judging a wildcard by its file (https://github.com/xippios/sdk-comtrade/issues/32).
+    """
+    assert validate_get("C", "A", "HS", cmd_code="27??")["cmd_code"] == "27??"
 
 
 @pytest.mark.anyio
@@ -956,16 +966,23 @@ async def test_include_desc_fills_the_descriptions(replay_fixture: ReplayFixture
     assert all(row.reporter_desc == "Switzerland" for row in response.data)
 
 
+@pytest.mark.anyio
 @pytest.mark.parametrize(
     ("cmd_code", "case", "count"),
     [("999999", "count_cmd_code_999999", 10), ("999998", "count_cmd_code_absent", 0)],
 )
-def test_product_codes_upstream_does_not_have_count_zero(
+async def test_product_codes_upstream_does_not_have_count_zero(
     replay_fixture: ReplayFixture, cmd_code: str, case: str, count: int
 ) -> None:
-    """999999 is HS's "Commodities not specified according to kind"; 999998 is not in HS.json."""
+    """Layer 1: 999999 is HS's "Commodities not specified according to kind", 999998 none.
+
+    ``HS.json`` holds 999999 and not 999998, so the tasks refuse a code that its
+    classification file lacks after the file and before the keyed call, as the tests over
+    ``B4.json`` show (https://github.com/xippios/sdk-comtrade/issues/32).
+    """
     replay_fixture("get", case, match_params=COUNT_ONLY)
-    assert tasks.count_data(**{**CH_EXPORTS_2023, "cmd_code": cmd_code}).data == count
+    query = {**CH_EXPORTS_2023, "cmd_code": cmd_code}
+    assert (await api.get_count_only(**query)).payload.count == count
 
 
 @pytest.mark.anyio
@@ -1006,20 +1023,26 @@ SERVICES_2023 = {**CH_EXPORTS_2023, "type_code": "S", "cl_code": "EB10", "cmd_co
         ("EB", "TOTAL", "count_services_eb_total", 0),
     ],
 )
-def test_services_take_their_files_total_code_not_total(
+@pytest.mark.anyio
+async def test_services_take_their_files_total_code_not_total(
     replay_fixture: ReplayFixture, cl_code: str, cmd_code: str, case: str, count: int
 ) -> None:
-    """EB10 counts its one row under 200 and none under TOTAL; combined EB counts none."""
+    """Layer 1: EB10 counts its one row under 200 and none under TOTAL; combined EB none.
+
+    Of the EBOPS files ``EB10S.json`` alone is recorded, so the task's check of a services
+    code against its file stands in the test over it below.
+    """
     route = replay_fixture("get", case, match_params=COUNT_ONLY)
     query = {**SERVICES_2023, "cl_code": cl_code, "cmd_code": cmd_code}
-    assert tasks.count_data(**query).data == count
+    assert (await api.get_count_only(**query)).payload.count == count
     assert route.calls.last.request.url.path == f"/data/v1/get/S/A/{cl_code}"
 
 
-def test_services_rows(replay_fixture: ReplayFixture) -> None:
-    replay_fixture("get", "count_cl_code_eb10", match_params=COUNT_ONLY)
+@pytest.mark.anyio
+async def test_services_rows(replay_fixture: ReplayFixture) -> None:
+    """Layer 1: ``EB10.json``, which the task's check of ``200`` reads, is not recorded."""
     replay_fixture("get", "services_ch_exports_2023_eb10")
-    [row] = tasks.get_data(**SERVICES_2023).data
+    [row] = (await api.get(**SERVICES_2023)).payload.data
     assert (row.type_code, row.classification_code, row.cmd_code) == ("S", "EB10", "200")
     assert (row.mos_code, row.customs_code, row.mot_code, row.partner2_code) == ("0", "C00", 0, 0)
     assert row.cifvalue == row.primary_value == Decimal("165139886737.593")
@@ -1131,6 +1154,192 @@ def test_product_code_shapes_from_the_classification_files(
     checked = validate_get(type_code, "A", cl_code, cmd_code=cmd_code)
     assert checked == {"type_code": type_code, "freq_code": "A", "cl_code": cl_code,
                        "cmd_code": cmd_code}  # fmt: skip
+
+
+B4_COUNT: dict[str, Any] = {"type_code": "C", "freq_code": "A", "cl_code": "B4", **RECORDED_COUNT}
+"""The query of ``count_cl_code_b4.json``: Switzerland's exports of BEC4's ``TOTAL`` in 2023."""
+
+B4_FILE = "/files/v1/app/reference/B4.json"
+"""The path of ``B4.json``, the classification file that ``reference/b4.json`` recorded."""
+
+KEYED_TASKS = ["count_data", "get_data", "get_trade_balance", "get_bilateral_data"]
+"""The tasks that take ``cmd_code`` and send it with the key."""
+
+
+def _paths(respx_mock: respx.MockRouter) -> list[str]:
+    """The path of each request the test sent, in order."""
+    return [call.request.url.path for call in respx_mock.calls]
+
+
+def _keyed(respx_mock: respx.MockRouter) -> list[bool]:
+    """Whether each request the test sent carried the key, in order."""
+    return ["Ocp-Apim-Subscription-Key" in call.request.headers for call in respx_mock.calls]
+
+
+@pytest.mark.parametrize("task", KEYED_TASKS)
+def test_a_product_code_that_its_classification_file_lacks_is_refused_before_the_keyed_call(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter, task: str
+) -> None:
+    """``1111``, which ``B4.json`` lacks, is refused naming the file's closest codes.
+
+    The recorded file is the one request, sent without the key, and the refusal says so: no
+    keyed request goes out. The refusal is ``InvalidRequestError``, not core's
+    ``UnknownCode``, whose text speaks of a packaged list, as sdk-faostat 0.4.0 refuses a
+    code of a list it reads live (https://github.com/xippios/sdk-faostat/issues/25,
+    https://github.com/xippios/sdk-comtrade/issues/32).
+    """
+    replay_fixture("reference", "b4")
+    query = {**B4_COUNT, "cmd_code": ["52", "1111"]}
+    if task == "get_trade_balance":
+        del query["flow_code"]
+    with pytest.raises(InvalidRequestError) as info:
+        getattr(tasks, task)(**query)
+    assert type(info.value) is InvalidRequestError
+    assert str(info.value) == (
+        "cmd_code '1111' is not a code of UN Comtrade's classification file B4.json. Did you "
+        "mean 111 (111 - Food and beverages, primary, mainly for industry), 11 (11 - Food and "
+        "beverages, primary)? The file was asked for without the key, and nothing else was "
+        "sent. list_commodities('B4') lists the codes (over MCP, the tool "
+        "comtrade_list_commodities)."
+    )
+    assert _paths(respx_mock) == [B4_FILE]
+    assert _keyed(respx_mock) == [False]
+
+
+@pytest.mark.anyio
+async def test_the_refusal_of_a_product_code_reaches_an_agent(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """Over MCP the refusal names the tool that lists the codes; nothing keyed was sent."""
+    replay_fixture("reference", "b4")
+    refused = await mcp_call_text(server, "comtrade_count_data", {**B4_COUNT, "cmd_code": "1111"})
+    assert refused.startswith(
+        "error: InvalidRequestError: cmd_code '1111' is not a code of UN Comtrade's "
+        "classification file B4.json."
+    )
+    assert refused.endswith("(over MCP, the tool comtrade_list_commodities).")
+    assert _paths(respx_mock) == [B4_FILE]
+
+
+def test_a_wildcard_passes_where_a_code_of_the_file_begins_with_it(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """``52``, ``5*`` and ``52?`` stand in ``B4.json``, whose ``521`` and ``522`` begin with 52.
+
+    The file goes without the key, once, and the count with it. NOT RECORDED:
+    ``count_cl_code_b4.json``, the count of ``TOTAL``, answers the count of these codes at
+    its own path, a recording replayed for other parameters; the test asserts only what was
+    sent (conventions §10, kind 3).
+    """
+    replay_fixture("reference", "b4")
+    counted = replay_fixture("get", "count_cl_code_b4", match_params=COUNT_ONLY)
+    tasks.count_data(**{**B4_COUNT, "cmd_code": ["52", "5*", "52?"]})
+    assert _paths(respx_mock) == [B4_FILE, "/data/v1/get/C/A/B4"]
+    assert _keyed(respx_mock) == [False, True]
+    assert sent_query(counted)["cmdCode"] == "52,5*,52?"
+
+
+def test_a_wildcard_that_begins_no_code_of_the_file_is_refused(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """``8*``: no code of ``B4.json`` begins with 8, and none is close to it to name."""
+    replay_fixture("reference", "b4")
+    with pytest.raises(InvalidRequestError) as info:
+        tasks.get_data(**{**B4_COUNT, "cmd_code": "8*"})
+    assert str(info.value) == (
+        "cmd_code '8*' matches no code of UN Comtrade's classification file B4.json: none "
+        "begins with '8'. The file was asked for without the key, and nothing else was sent. "
+        "list_commodities('B4') lists the codes (over MCP, the tool comtrade_list_commodities)."
+    )
+    assert _paths(respx_mock) == [B4_FILE]
+
+
+def test_the_classification_file_is_fetched_once_per_process(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """Two checks of ``B4.json``'s codes and its list read the file once, from the cache after."""
+    file = replay_fixture("reference", "b4")
+    for _ in range(2):
+        with pytest.raises(InvalidRequestError):
+            tasks.count_data(**{**B4_COUNT, "cmd_code": "1111"})
+    assert len(tasks.list_commodities("B4").data) == 30
+    assert file.call_count == 1
+    assert _paths(respx_mock) == [B4_FILE]
+
+
+def test_a_services_code_is_checked_against_its_file(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """``S``, EB10S's total, stands in ``EB10S.json``; ``SC5`` does not, and is refused.
+
+    Both answers are the recordings: the file and the count of ``S``. A text keeps its words
+    as the file has them, cut short there, its leading space dropped.
+    """
+    replay_fixture("reference", "eb10s")
+    replay_fixture("get", "count_cl_code_eb10s", match_params=COUNT_ONLY)
+    services = {**SERVICES_2023, "cl_code": "EB10S"}
+    assert tasks.count_data(**{**services, "cmd_code": "S"}).data == 0
+    with pytest.raises(InvalidRequestError) as info:
+        tasks.count_data(**{**services, "cmd_code": "SC5"})
+    assert str(info.value) == (
+        "cmd_code 'SC5' is not a code of UN Comtrade's classification file EB10S.json. Did you "
+        "mean SC (Transport), S5 (C.5 Total services transactions between related e), SD5 "
+        "(Other services)? The file was asked for without the key, and nothing else was sent. "
+        "list_commodities('EB10S') lists the codes (over MCP, the tool "
+        "comtrade_list_commodities)."
+    )
+    assert _paths(respx_mock) == ["/files/v1/app/reference/EB10S.json", "/data/v1/get/S/A/EB10S"]
+
+
+@pytest.mark.parametrize("cmd_code", ["TOTAL", ["AG1", "ag2", "AG3", "AG4", "AG5", "AG6"]])
+def test_total_and_the_levels_read_no_classification_file(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter, cmd_code: str | list[str]
+) -> None:
+    """``TOTAL`` and ``AG1`` to ``AG6`` go to the keyed count with no file read before it.
+
+    NOT RECORDED for the levels: ``count_cl_code_b4.json``, the count of ``TOTAL``, answers
+    the count of the six levels at its own path, a recording replayed for other parameters;
+    the test asserts only what was sent (conventions §10, kind 3).
+    """
+    counted = replay_fixture("get", "count_cl_code_b4", match_params=COUNT_ONLY)
+    tasks.count_data(**{**B4_COUNT, "cmd_code": cmd_code})
+    assert _paths(respx_mock) == ["/data/v1/get/C/A/B4"]
+    assert sent_query(counted)["cmdCode"] == (
+        cmd_code if isinstance(cmd_code, str) else ",".join(cmd_code)
+    )
+
+
+@pytest.mark.parametrize("cl_code", CL_CODES_FROM_SPEC)
+def test_be_and_tm_have_no_file_and_keep_the_check_by_shape(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter, cl_code: str
+) -> None:
+    """``BE`` and ``TM`` have no classification file upstream (``reference/be_absent.json``).
+
+    So a code of the right shape goes to the keyed count, and a code of another shape is
+    refused before any request. NOT RECORDED: ``count_cl_code_be.json`` and
+    ``count_cl_code_tm.json``, the counts of ``TOTAL``, answer the count of ``0901`` at their
+    own path, a recording replayed for other parameters; the test asserts only what was sent
+    (conventions §10, kind 3).
+    """
+    refused = _refused(respx_mock, cl_code=cl_code, cmd_code="coffee")
+    assert refused.startswith(f"cmd_code 'coffee' is not a {cl_code} product code")
+    replay_fixture("get", f"count_cl_code_{cl_code.lower()}", match_params=COUNT_ONLY)
+    tasks.count_data(**{**B4_COUNT, "cl_code": cl_code, "cmd_code": "0901"})
+    assert _paths(respx_mock) == [f"/data/v1/get/C/A/{cl_code}"]
+
+
+def test_every_other_argument_is_refused_before_the_file_is_asked_for(
+    respx_mock: respx.MockRouter,
+) -> None:
+    """A problem that needs no request comes first and says that nothing was sent.
+
+    ``1111`` and the flow ``XX`` are both wrong; the flow is refused, and no file is fetched.
+    """
+    with pytest.raises(UnknownCode) as info:
+        tasks.count_data(**{**B4_COUNT, "cmd_code": "1111", "flow_code": "XX"})
+    assert info.value.param == "flow_code"
+    assert "Nothing was sent." in str(info.value)
+    assert not respx_mock.calls
 
 
 def test_case_insensitive_codes_pass_unchanged() -> None:
@@ -1357,6 +1566,33 @@ def test_a_quarterly_frequency_is_refused_before_any_request(
     )
     assert "Nothing was sent." in str(info.value)
     assert _reason_text("freqCode") in str(info.value)
+    assert not respx_mock.calls
+
+
+@pytest.mark.anyio
+async def test_the_list_that_the_refusal_of_q_names_says_why_q_is_left_out(
+    respx_mock: respx.MockRouter,
+) -> None:
+    """``list_codes('freqCode')`` carries the list's note, which names the file's ``Q``.
+
+    The refusal of ``freq_code="Q"`` sends the caller to that list, whose rows are ``A`` and
+    ``M`` alone, so its answer says why ``Q`` is none of them
+    (https://github.com/xippios/sdk-comtrade/issues/81). The other answers keep no note.
+    """
+    note = PackagedList.load(PACKAGE, "freqCode").note
+    assert note is not None
+    result = tasks.list_codes("freqCode")
+    assert [row.model_dump() for row in result.data] == [
+        {"freq_code": "A", "text": "Annual"},
+        {"freq_code": "M", "text": "Monthly"},
+    ]
+    assert result.meta.notes == [note]
+    assert note.endswith(
+        "Q (Quarterly) left out: a row of Frequency.json that the enum does not list."
+    )
+    payload = await mcp_call(server, "comtrade_list_codes", {"param": "freqCode"})
+    assert payload["meta"]["notes"] == [note]
+    assert tasks.list_codes("motCode").meta.notes == []
     assert not respx_mock.calls
 
 

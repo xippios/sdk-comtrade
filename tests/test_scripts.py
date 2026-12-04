@@ -182,6 +182,41 @@ def test_refresh_reference_leaves_out_a_frequency_that_the_spec_does_not_list(
     )
 
 
+def _live_declaration() -> ModuleType:
+    """``tests/test_live.py``, loaded by its path: it declares the nightly comparison's lists."""
+    spec = importlib.util.spec_from_file_location("live_declaration", ROOT / "tests/test_live.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_nightly_run_compares_freq_code_as_a_refresh_writes_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``freqCode`` stands in ``LIVE_LISTS``, fetched by the declaration of this script.
+
+    So the comparison holds the rows that a refresh writes, ``Frequency.json`` cut to the
+    spec's enum, ``Q`` left out, at one request more a night, without the key
+    (https://github.com/xippios/sdk-comtrade/issues/79).
+    """
+    live = _live_declaration()
+    assert "freqCode" not in live.NO_LIVE_LIST
+    codes, fetch = live.LIVE_LISTS["freqCode"]
+    assert (codes.list_name, codes.code) == ("freqCode", "freqCode")
+    asked = _hand_frequency(
+        monkeypatch,
+        [
+            {"id": "A", "text": "Annual"},
+            {"id": "Q", "text": "Quarterly"},
+            {"id": "M", "text": "Monthly"},
+        ],
+    )
+    assert fetch() == [{"freqCode": "A", "text": "Annual"}, {"freqCode": "M", "text": "Monthly"}]
+    assert asked == ["Frequency.json"]
+
+
 def _packaged_files() -> dict[str, bytes]:
     return {path.name: path.read_bytes() for path in sorted(REFERENCE.iterdir())}
 
