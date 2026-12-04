@@ -57,7 +57,7 @@ from xippios.comtrade.codes import (
     REPORTERS,
     TYPE_CODES,
 )
-from xippios.comtrade.errors import MAX_PERIODS, over_mcp
+from xippios.comtrade.errors import MAX_PERIODS, RECORD_LIMIT, over_mcp
 from xippios.comtrade.models import (
     AggregateByValue,
     BreakdownModeValue,
@@ -80,11 +80,17 @@ from xippios.comtrade.models import (
 __all__ = [
     "CL_CODES_FROM_SPEC",
     "FILE_ASKED",
+    "FILTERING_MOS_CODES",
     "PACKAGE",
     "PACKAGED_LISTS",
     "PACKAGED_TABLES",
     "RECENT",
+    "TOOLS_CL_CODES",
     "TOOLS_FLOW_CODES",
+    "UNANSWERED_CL_CODES",
+    "UNANSWERED_FREQUENCIES",
+    "UNANSWERED_PERIODS",
+    "WORLD_SHARE_CUT",
     "Codes",
     "TextCodes",
     "check_cmd_codes",
@@ -192,6 +198,47 @@ _UNSENT = "Nothing was sent."
 def _refused(first: str, rest: str = "") -> InvalidRequestError:
     """A refusal of the package's own: its first sentence, that nothing was sent, the rest."""
     return InvalidRequestError(f"{first}. {_UNSENT}{' ' + rest if rest else ''}", source=SOURCE)
+
+
+# AWAITS RECORDING (#26, #28, #29, #31, #75): each value below is the state before the
+# recordings of scripts/record_values.py, which settle it.
+
+UNANSWERED_FREQUENCIES: frozenset[tuple[str, str]] = frozenset()
+"""The pairs of ``freq_code`` and the frequency a period's form implies that UN Comtrade does
+not answer with data, each refused before the call: ``("A", "M")`` is a month with ``A``.
+
+A month, ``YYYYMM``, implies ``M`` and a year, ``YYYY``, ``A``. The seven tasks that take both
+refuse such a pair, naming the frequency the period implies
+(https://github.com/xippios/sdk-comtrade/issues/31).
+"""
+
+UNANSWERED_CL_CODES: Mapping[str, str] = {}
+"""The classifications that ``data/v1/get`` answers with HTTP 500, each with the one to ask
+instead, refused before the call by ``count_data`` and ``get_data``
+(https://github.com/xippios/sdk-comtrade/issues/28)."""
+
+UNANSWERED_PERIODS: tuple[str, ...] = ()
+"""The words of ``getWorldShare``'s ``period`` that it answers with HTTP 500, refused before
+the call by ``get_world_share`` (https://github.com/xippios/sdk-comtrade/issues/28)."""
+
+TOOLS_CL_CODES: tuple[str, ...] = ()
+"""The classifications of the Tools spec's ``clCode`` enum that the packaged list lacks and
+both Tools answered, taken by ``get_trade_balance`` and ``get_bilateral_data`` alone; none
+has a classification file (https://github.com/xippios/sdk-comtrade/issues/29)."""
+
+WORLD_SHARE_CUT: int | None = None
+"""The rows at which ``getWorldShare`` cuts an answer of every reporter and every period, so
+that a call without ``reporter_code`` and ``period`` is refused before it is sent; ``None``
+where no recording shows the answer cut (https://github.com/xippios/sdk-comtrade/issues/75)."""
+
+FILTERING_MOS_CODES: tuple[str, ...] = ("0", "1")
+"""The values of ``mosCode`` that a recording shows filtering, the ones ``mos_code`` takes.
+
+``data/v1/get`` counted Switzerland's 2023 service exports in ``EB10`` one row with ``0`` and
+none with ``1``, and refused ``ModeOfSupply.json``'s ``Mode 1`` with HTTP 400
+(``tests/fixtures/get/count_services_eb10_mos_code_*.json``;
+https://github.com/xippios/sdk-comtrade/issues/26).
+"""
 
 
 def _members(argument: str, value: Codes) -> list[str | int]:
@@ -434,6 +481,72 @@ def _check_period(
         )
 
 
+def _check_frequency(freq_code: str, period: Codes | None, *, keyword: str | None = None) -> None:
+    """Refuse the first period whose implied frequency ``freq_code`` is not answered with.
+
+    A month implies ``M`` and a year ``A``; ``UNANSWERED_FREQUENCIES`` holds the pairs upstream
+    does not answer with data. ``_check_period`` checked each period's shape before.
+    """
+    if period is None or (keyword is not None and period == keyword):
+        return
+    for member in _members("period", period):
+        implied = "M" if len(str(member)) == 6 else "A"
+        if (freq_code, implied) in UNANSWERED_FREQUENCIES:
+            form = "month" if implied == "M" else "year"
+            raise _refused(
+                f"period {str(member)!r} is a {form}, which implies freq_code {implied!r}, "
+                f"not {freq_code!r}"
+            )
+
+
+def _check_cl_code(cl_code: str, answered: Sequence[str] = ()) -> None:
+    """Refuse a ``cl_code`` that the packaged list lacks, but one the operation answered."""
+    if cl_code in answered:
+        return
+    _check_list("cl_code", cl_code, "clCode")
+
+
+def _check_answered_cl_code(cl_code: str) -> None:
+    """Refuse a classification of ``UNANSWERED_CL_CODES``, naming the one to ask instead."""
+    instead = UNANSWERED_CL_CODES.get(cl_code)
+    if instead is not None:
+        raise _refused(
+            f"cl_code {cl_code!r} is answered with HTTP 500 by UN Comtrade's data/v1/get",
+            f"Ask for {instead!r} instead: its rows name the edition each reporter used in "
+            "classification_code.",
+        )
+
+
+def _either(codes: Sequence[str]) -> str:
+    """Codes in prose, ``'0' or '1'``, ``'0', '1' or '2'``."""
+    quoted = [repr(code) for code in codes]
+    return quoted[0] if len(quoted) == 1 else f"{', '.join(quoted[:-1])} or {quoted[-1]}"
+
+
+def _check_mos_code(value: object) -> None:
+    """Refuse a ``mos_code`` that is not one value of ``FILTERING_MOS_CODES``."""
+    if value is None:
+        return
+    if isinstance(value, list | tuple):
+        raise _refused(f"mos_code takes one mode of supply, not a list: {value!r}")
+    if value not in FILTERING_MOS_CODES:
+        raise _refused(
+            f"mos_code {value!r} is not a mode of supply that UN Comtrade was recorded "
+            f"filtering by, {_either(FILTERING_MOS_CODES)}"
+        )
+
+
+def _check_max_records(value: object) -> None:
+    """Refuse a ``max_records`` that is no number of rows from 1 to ``RECORD_LIMIT``."""
+    if value is None:
+        return
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= RECORD_LIMIT:
+        raise _refused(
+            f"max_records {value!r} is not a number of rows from 1 to {RECORD_LIMIT:,}, the "
+            "most UN Comtrade serves in one call"
+        )
+
+
 def _check_cmd_code(value: TextCodes | None, cl_code: str) -> None:
     if value is None:
         return
@@ -452,10 +565,11 @@ def file_cmd_codes(cl_code: str, cmd_code: TextCodes | None) -> list[str]:
     """The product codes of ``cmd_code`` that the classification file of ``cl_code`` judges.
 
     None of ``TOTAL`` and ``AG1`` to ``AG6``, which read no file, and none where ``cl_code``
-    has no file, ``BE`` and ``TM`` (``CL_CODES_FROM_SPEC``), whose codes keep the check by
-    shape alone. A validator checked each code's shape before, so each is a text.
+    has no file, ``BE`` and ``TM`` (``CL_CODES_FROM_SPEC``) and a classification of the Tools
+    alone (``TOOLS_CL_CODES``), whose codes keep the check by shape alone. A validator checked
+    each code's shape before, so each is a text.
     """
-    if cmd_code is None or cl_code in CL_CODES_FROM_SPEC:
+    if cmd_code is None or cl_code not in classification_files():
         return []
     return [
         str(member)
@@ -532,16 +646,21 @@ def validate_get(
     flow_code: TextCodes | None = None,
     customs_code: TextCodes | None = None,
     mot_code: TextCodes | None = None,
+    mos_code: str | None = None,
     aggregate_by: TextCodes | None = None,
     breakdown_mode: str | None = None,
     include_desc: bool | None = None,
+    max_records: int | None = None,
 ) -> dict[str, Any]:
     """Check the arguments of a ``data/v1/get`` call before anything is sent.
 
     Coded parameters are checked against the packaged lists, reporter codes against
     ``Reporters.json`` and partner and second-partner codes against ``partnerAreas.json``,
-    each code of a list; periods and product codes by shape only. Values are never
-    rewritten. The checks run in the order of the arguments and the first problem ends them.
+    each code of a list; periods and product codes by shape only, a period against
+    ``freq_code`` by ``UNANSWERED_FREQUENCIES``, a classification against
+    ``UNANSWERED_CL_CODES``, ``mos_code`` against ``FILTERING_MOS_CODES`` and ``max_records``
+    from 1 to ``RECORD_LIMIT``. Values are never rewritten. The checks run in the order of the
+    arguments and the first problem ends them.
 
     Returns:
         The arguments that are set, under the task's parameter names, in signature order,
@@ -556,16 +675,20 @@ def validate_get(
     _check_list("type_code", type_code, "typeCode")
     _check_list("freq_code", freq_code, "freqCode")
     _check_list("cl_code", cl_code, "clCode")
+    _check_answered_cl_code(cl_code)
     _check_areas("reporter_code", reporter_code, "reporter")
     _check_period(period)
+    _check_frequency(freq_code, period)
     _check_areas("partner_code", partner_code, "partner")
     _check_areas("partner2_code", partner2_code, "partner")
     _check_cmd_code(cmd_code, cl_code)
     _check_list("flow_code", flow_code, "flowCode")
     _check_list("customs_code", customs_code, "customsCode")
     _check_list("mot_code", mot_code, "motCode")
+    _check_mos_code(mos_code)
     _check_list("aggregate_by", aggregate_by, "aggregateBy")
     _check_list("breakdown_mode", breakdown_mode, "breakdownMode")
+    _check_max_records(max_records)
     return _set(
         type_code=type_code,
         freq_code=freq_code,
@@ -578,9 +701,11 @@ def validate_get(
         flow_code=flow_code,
         customs_code=customs_code,
         mot_code=mot_code,
+        mos_code=mos_code,
         aggregate_by=aggregate_by,
         breakdown_mode=breakdown_mode,
         include_desc=include_desc,
+        max_records=max_records,
     )
 
 
@@ -668,9 +793,10 @@ def validate_trade_balance(
     _check_bounded("get_trade_balance", reporter_code, partner_code, cmd_code)
     _check_list("type_code", type_code, "typeCode")
     _check_list("freq_code", freq_code, "freqCode")
-    _check_list("cl_code", cl_code, "clCode")
+    _check_cl_code(cl_code, TOOLS_CL_CODES)
     _check_areas("reporter_code", reporter_code, "reporter")
     _check_period(period)
+    _check_frequency(freq_code, period)
     _check_areas("partner_code", partner_code, "partner")
     _check_areas("partner2_code", partner2_code, "partner")
     _check_cmd_code(cmd_code, cl_code)
@@ -727,9 +853,10 @@ def validate_bilateral_data(
     _check_bounded("get_bilateral_data", reporter_code, partner_code, cmd_code)
     _check_list("type_code", type_code, "typeCode")
     _check_list("freq_code", freq_code, "freqCode")
-    _check_list("cl_code", cl_code, "clCode")
+    _check_cl_code(cl_code, TOOLS_CL_CODES)
     _check_areas("reporter_code", reporter_code, "reporter")
     _check_period(period, max_periods=None)
+    _check_frequency(freq_code, period)
     _check_areas("partner_code", partner_code, "partner")
     _check_cmd_code(cmd_code, cl_code)
     _check_tools_flow(flow_code)
@@ -790,6 +917,7 @@ def validate_datasets(
     _check_list("cl_code", cl_code, "clCode")
     _check_areas("reporter_code", reporter_code, "reporter")
     _check_period(period, max_periods=None)
+    _check_frequency(freq_code, period)
     _check_day("published_date_from", published_date_from)
     _check_day("published_date_to", published_date_to)
     return _set(
@@ -835,10 +963,23 @@ def validate_world_share(
             fetch date and the closest codes (conventions §5); an ``InvalidRequestError``.
         InvalidRequestError: Any other first problem, and that nothing was sent.
     """
+    if WORLD_SHARE_CUT is not None and reporter_code is None and period is None:
+        raise _refused(
+            "get_world_share needs reporter_code or period: UN Comtrade cuts its answer for "
+            f"every reporter and every period at {WORLD_SHARE_CUT} rows",
+            "Name a period for every reporter, e.g. period='2023', or a reporter for every "
+            "period, e.g. reporter_code='757'.",
+        )
     _check_list("type_code", type_code, "typeCode")
     _check_list("freq_code", freq_code, "freqCode")
     _check_areas("reporter_code", reporter_code, "reporter")
+    if isinstance(period, str) and period in UNANSWERED_PERIODS:
+        raise _refused(
+            f"period {period!r} is answered with HTTP 500 by UN Comtrade's public/v1/getWorldShare",
+            "Name the periods, e.g. '2023', or leave period out for every period.",
+        )
     _check_period(period, max_periods=None, keyword=RECENT)
+    _check_frequency(freq_code, period, keyword=RECENT)
     return _set(
         type_code=type_code, freq_code=freq_code, reporter_code=reporter_code, period=period
     )

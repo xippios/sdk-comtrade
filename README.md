@@ -38,9 +38,6 @@ here with their public issues:
 A documented choice of a wrapped operation that a caller cannot make stands here with its
 public issue:
 
-- `maxRecords`, which the Help Center shows on the final data to cap the rows: `get_data`
-  takes no cap, counts first and refuses a query over 100,000 records
-  (https://github.com/xippios/sdk-comtrade/issues/26).
 - `format`, which the Help Center offers on the data operations as CSV and tab-separated
   text beside the default JSON: the package asks for JSON
   (https://github.com/xippios/sdk-comtrade/issues/45).
@@ -185,7 +182,11 @@ at most 3 requests, each tried at most 4 times. A count of zero returns an empty
 with a note that UN Comtrade counted no record, without the data request, and a count
 above 100,000 raises core's `QueryTooLarge`
 (`xippios.core.QueryTooLarge`) with the count before any data is fetched, because upstream
-would cut the answer at 100,000 rows without saying so; `meta.total` is the count. The
+would cut the answer at 100,000 rows without saying so; `meta.total` is the count. With
+`max_records`, upstream's `maxRecords`, the count still comes first, a count above it is no
+refusal, and a note says that the rows are a sample of the query. `count_data` and
+`get_data` take `mos_code`, a service's mode of supply, `"0"` or `"1"`, the values a
+recording shows filtering, and refuse any other before the call. The
 client keeps the reference files for the life of the process and the keyed answers for
 five minutes, so a repeated call spends no call of the daily quota. A free key allows 1
 call per second and 500 calls per day, and `countOnly` calls count; the client spaces

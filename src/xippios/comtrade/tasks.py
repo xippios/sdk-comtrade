@@ -188,6 +188,18 @@ data (https://github.com/xippios/sdk-usda-esr/issues/88).
 """
 
 
+def _sample(total: int, max_records: int, rows: int) -> str:
+    """``get_data``'s note where ``max_records`` is below the count: the rows are a sample.
+
+    https://github.com/xippios/sdk-comtrade/issues/26; upstream caps the rows at
+    ``maxRecords`` (``docs/upstream/OBSERVED.md``, "``maxRecords`` caps the rows").
+    """
+    return (
+        f"UN Comtrade counted {total:,} records for the query, and max_records={max_records} "
+        f"returned {rows:,} of them: a sample, not the whole query."
+    )
+
+
 async def _check_cmd_codes(cl_code: str, cmd_code: TextCodes | None) -> None:
     """Check the product codes of ``cmd_code`` against the classification file of ``cl_code``.
 
@@ -238,6 +250,7 @@ async def count_data_async(
     flow_code: TextCodes | None = None,
     customs_code: TextCodes | None = None,
     mot_code: TextCodes | None = None,
+    mos_code: str | None = None,
     aggregate_by: TextCodes | None = None,
     breakdown_mode: str | None = None,
     include_desc: bool | None = None,
@@ -298,6 +311,11 @@ async def count_data_async(
         mot_code: Modes of transport, one or a list: ``"0"`` the total, ``"1000"`` air,
             ``"2100"`` sea, ``"3100"`` railway, ``"3200"`` road, ``"9100"`` pipelines and
             cables. Omit for every mode, one row each.
+        mos_code: A service's mode of supply, ``"0"`` or ``"1"``, the values a recording
+            shows filtering: Switzerland's 2023 service exports in ``"EB10"`` counted one
+            row with ``"0"`` and none with ``"1"``. Any other value, ``"Mode 1"`` to
+            ``"Mode 4"`` of ``list_codes("mosCode")`` among them, is refused before the
+            call, since upstream answered ``"Mode 1"`` with HTTP 400.
         aggregate_by: Upstream parameters to aggregate the results over, one or a list
             from ``cmdCode``, ``period``, ``partnerCode``, ``partner2Code``,
             ``reporterCode``, ``customsCode``, ``motCode``; e.g. ``"cmdCode"`` sums the
@@ -324,10 +342,13 @@ async def count_data_async(
         flow_code=flow_code,
         customs_code=customs_code,
         mot_code=mot_code,
+        mos_code=mos_code,
         aggregate_by=aggregate_by,
         breakdown_mode=breakdown_mode,
         include_desc=include_desc,
     )
+    # AWAITS RECORDING (#26, #28, #29): the Args of cl_code and mos_code, and the
+    # classifications and flows that count 0, once the recordings settle them.
     await _check_cmd_codes(cl_code, cmd_code)
     sent = joined(request)
     answer = await api.get_count_only(**sent)
@@ -348,9 +369,11 @@ async def get_data_async(
     flow_code: TextCodes | None = None,
     customs_code: TextCodes | None = None,
     mot_code: TextCodes | None = None,
+    mos_code: str | None = None,
     aggregate_by: TextCodes | None = None,
     breakdown_mode: str | None = None,
     include_desc: bool | None = None,
+    max_records: int | None = None,
 ) -> Result[list[TradeDataRecord]]:
     """Fetch UN Comtrade final trade data for one query, up to 100,000 records.
 
@@ -359,11 +382,11 @@ async def get_data_async(
     ``count_data``, and the keyed data. A count of 0 returns an empty list and a note
     without the data request, and a count above 100,000 raises ``QueryTooLarge`` with the
     count before any data is fetched, since upstream would cut the answer at 100,000 rows
-    without saying so. ``meta.total`` is the count. Each row carries every field of
-    upstream's ``TradeDataRecord`` under its snake_case name. Arguments are checked before
-    any keyed call, and the first problem is refused: an unknown reporter, partner, customs
-    or transport code raises ``UnknownCode``, naming the packaged list and the closest
-    code.
+    without saying so, unless ``max_records`` asks for a sample. ``meta.total`` is the
+    count. Each row carries every field of upstream's ``TradeDataRecord`` under its
+    snake_case name. Arguments are checked before any keyed call, and the first problem is
+    refused: an unknown reporter, partner, customs or transport code raises
+    ``UnknownCode``, naming the packaged list and the closest code.
 
     Args:
         type_code: ``"C"`` goods or ``"S"`` services.
@@ -407,6 +430,11 @@ async def get_data_async(
         mot_code: Modes of transport, one or a list: ``"0"`` the total, ``"1000"`` air,
             ``"2100"`` sea, ``"3100"`` railway, ``"3200"`` road, ``"9100"`` pipelines and
             cables. Omit for every mode, one row each.
+        mos_code: A service's mode of supply, ``"0"`` or ``"1"``, the values a recording
+            shows filtering: Switzerland's 2023 service exports in ``"EB10"`` counted one
+            row with ``"0"`` and none with ``"1"``. Any other value, ``"Mode 1"`` to
+            ``"Mode 4"`` of ``list_codes("mosCode")`` among them, is refused before the
+            call, since upstream answered ``"Mode 1"`` with HTTP 400.
         aggregate_by: Upstream parameters to aggregate the results over, one or a list
             from ``cmdCode``, ``period``, ``partnerCode``, ``partner2Code``,
             ``reporterCode``, ``customsCode``, ``motCode``; e.g. ``"cmdCode"`` sums the
@@ -424,6 +452,10 @@ async def get_data_async(
             partner ones, ``flow_desc``, ``cmd_desc``, ``customs_desc``, ``mot_desc``, the
             quantity unit abbreviations, ``aggr_level`` and ``is_leaf``; without it they
             are ``None``.
+        max_records: At most this many rows, 1 to 100,000, upstream's ``maxRecords``. The
+            count still comes first and gives ``meta.total``; a count above
+            ``max_records`` is no refusal, and a note says that the rows are a sample,
+            not the whole query.
     """
     request = validate_get(
         type_code,
@@ -437,16 +469,21 @@ async def get_data_async(
         flow_code=flow_code,
         customs_code=customs_code,
         mot_code=mot_code,
+        mos_code=mos_code,
         aggregate_by=aggregate_by,
         breakdown_mode=breakdown_mode,
         include_desc=include_desc,
+        max_records=max_records,
     )
+    # AWAITS RECORDING (#26, #28, #29): the Args of cl_code and mos_code, and the
+    # classifications and flows that count 0, once the recordings settle them.
     await _check_cmd_codes(cl_code, cmd_code)
     sent = joined(request)
+    counted = {name: value for name, value in sent.items() if name != "max_records"}
     reads: list[datetime] = []
 
     async def count() -> int:
-        answer = await api.get_count_only(**sent)
+        answer = await api.get_count_only(**counted)
         reads.append(answer.retrieved_at)
         return answer.payload.count
 
@@ -455,10 +492,16 @@ async def get_data_async(
         reads.append(answer.retrieved_at)
         return answer.payload.data
 
-    rows, total = await fetch_counted(
-        count, fetch, limit=RECORD_LIMIT, empty=[], narrow=NARROW, source=SOURCE
-    )
+    if max_records is None:
+        rows, total = await fetch_counted(
+            count, fetch, limit=RECORD_LIMIT, empty=[], narrow=NARROW, source=SOURCE
+        )
+    else:
+        total = await count()
+        rows = await fetch() if total else []
     notes = [COUNTED_NONE] if total == 0 else []
+    if max_records is not None and total > max_records:
+        notes.append(_sample(total, max_records, len(rows)))
     return Result(data=rows, meta=_meta(request, min(reads), total=total, notes=notes))
 
 

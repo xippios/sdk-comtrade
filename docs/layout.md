@@ -31,7 +31,10 @@ src/xippios/comtrade/
                    get_bilateral_data, get_comtrade_releases, get_world_share; reference, the
                    public reference files; _query, the query strings in upstream's spelling
   params.py        also PACKAGED_TABLES, CL_CODES_FROM_SPEC, TOOLS_FLOW_CODES, RECENT and
-                   classification_files(); Codes and TextCodes, one code or a list of them,
+                   classification_files(); what the recordings of scripts/record_values.py
+                   settle: UNANSWERED_FREQUENCIES, UNANSWERED_CL_CODES, UNANSWERED_PERIODS,
+                   TOOLS_CL_CODES, WORLD_SHARE_CUT and FILTERING_MOS_CODES; Codes and
+                   TextCodes, one code or a list of them,
                    and joined(), which sends a list as UN Comtrade's comma-separated text;
                    and the checks run before a call, each refusing the first problem:
                    validate_get(), validate_datasets(), validate_trade_balance(),
@@ -43,6 +46,10 @@ src/xippios/comtrade/
   reference/       ten lists named after the parameter, <param>.json, and five tables named
                    after upstream's file: Reporters, partnerAreas, country_area_code_iso,
                    TradeDataItems and ListofReferences; the package holds no enums.py
+scripts/
+  record_values.py what upstream answers to the values the package accepts: each request
+                   sent once through the package's client, never retried, its cap in the
+                   code, each answer kept as a recording with a row of its manifest
 tests/
   fixtures/        recorded exchanges, <wrapper>/<case>.json, one directory per wrapper and
                    reference/ for the reference files, never hand-written
@@ -56,6 +63,10 @@ tests/
                    page's footer, the four pages that it does not fetch, each with the
                    link or the kept file its reason names, each row's note and an
                    article's Markdown
+  test_record_values.py  the recording script on invented answers, offline: its cap,
+                   its order, its queries in each wrapper's spelling, its stops on a 429, a
+                   401, the quota's 403, a 5xx and a transport failure, and what it keeps
+                   of each answer, an empty one and a refusal among them
   test_observed.py docs/upstream/OBSERVED.md as committed: each note's probe, operation
                    and sample, the dates of its samples, that the package's own text
                    dates no answer outside it, and that the copier answers name the

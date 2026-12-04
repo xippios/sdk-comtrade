@@ -1,13 +1,15 @@
 """``GET data/v1/get/{typeCode}/{freqCode}/{clCode}``: final trade data in the basic layout.
 
 Reference: ``docs/upstream/apidocs/comtrade.json``, operation ``get`` (operationId
-``get-get``); parameters in the order and spelling the spec lists them. Two query
+``get-get``); parameters in the order and spelling the spec lists them. Three query
 parameters the spec does not list are used as the Help Center and the official
 ``comtradeapicall`` package (1.3.2) use them: ``maxRecords`` caps the rows
-(``help/un-comtrade-api.md`` shows ``maxrecords=500``), and ``countOnly=true`` returns the
-number of records instead of the rows. What upstream answers to both, and to a query that
-nothing matches, stands in ``docs/upstream/OBSERVED.md`` under "Trade data": "``maxRecords``
-caps the rows", "The count's own shape" and "A code that upstream does not have counts 0".
+(``help/un-comtrade-api.md`` shows ``maxrecords=500``), ``countOnly=true`` returns the
+number of records instead of the rows, and ``mosCode`` filters services by mode of supply.
+What upstream answers to them, and to a query that nothing matches, stands in
+``docs/upstream/OBSERVED.md`` under "Trade data": "``maxRecords`` caps the rows", "The
+count's own shape", "``mosCode`` filters, though no spec lists it" and "A code that upstream
+does not have counts 0".
 
 The ``countOnly`` answer has a different shape, ``data`` being a placeholder object rather
 than a list, so it has its own function here, ``get_count_only``. Error shapes are mapped
@@ -39,12 +41,15 @@ UPSTREAM_NAMES: dict[str, str] = {
     "flow_code": "flowCode",
     "customs_code": "customsCode",
     "mot_code": "motCode",
+    "mos_code": "mosCode",
     "aggregate_by": "aggregateBy",
     "breakdown_mode": "breakdownMode",
     "include_desc": "includeDesc",
     "max_records": "maxRecords",
 }
-"""Query parameters: the wrapper's argument to upstream's spelling, in the spec's order."""
+"""Query parameters: the wrapper's argument to upstream's spelling, in the spec's order,
+``mosCode`` and ``maxRecords``, which it does not list, after the arguments it lists beside
+them."""
 
 
 async def get(
@@ -60,6 +65,7 @@ async def get(
     flow_code: str | None = None,
     customs_code: str | None = None,
     mot_code: str | None = None,
+    mos_code: str | None = None,
     aggregate_by: str | None = None,
     breakdown_mode: str | None = None,
     include_desc: bool | None = None,
@@ -79,6 +85,7 @@ async def get(
         flow_code: ``flowCode``, comma-separated flow codes, e.g. ``"X"``.
         customs_code: ``customsCode``, comma-separated customs procedure codes.
         mot_code: ``motCode``, comma-separated mode-of-transport codes.
+        mos_code: ``mosCode``, one mode of supply of a service.
         aggregate_by: ``aggregateBy``, comma-separated parameter names.
         breakdown_mode: ``breakdownMode``, ``"classic"`` or ``"plus"``.
         include_desc: ``includeDesc``, fill the ``*_desc`` fields.
@@ -96,6 +103,7 @@ async def get(
             flow_code=flow_code,
             customs_code=customs_code,
             mot_code=mot_code,
+            mos_code=mos_code,
             aggregate_by=aggregate_by,
             breakdown_mode=breakdown_mode,
             include_desc=include_desc,
@@ -119,6 +127,7 @@ async def get_count_only(
     flow_code: str | None = None,
     customs_code: str | None = None,
     mot_code: str | None = None,
+    mos_code: str | None = None,
     aggregate_by: str | None = None,
     breakdown_mode: str | None = None,
     include_desc: bool | None = None,
@@ -139,6 +148,7 @@ async def get_count_only(
         flow_code=flow_code,
         customs_code=customs_code,
         mot_code=mot_code,
+        mos_code=mos_code,
         aggregate_by=aggregate_by,
         breakdown_mode=breakdown_mode,
         include_desc=include_desc,
