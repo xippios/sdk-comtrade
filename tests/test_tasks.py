@@ -4184,7 +4184,7 @@ async def test_h6_is_refused_before_the_call_after_its_sixth_http_500(
         await api.get_count_only("C", "A", "H6", **RECORDED_COUNT)
     assert info.value.status == 500
     sent = route.call_count
-    assert params.UNANSWERED_CL_CODES == {"H6": "HS"}
+    assert params.UNANSWERED_CL_CODES["H6"] == "HS"
     for task in (tasks.count_data_async, tasks.get_data_async):
         with pytest.raises(InvalidRequestError, match=r"^cl_code 'H6' is answered with HTTP 500"):
             await task(**{**CH_EXPORTS_2023, "cl_code": "H6"})
@@ -4192,23 +4192,36 @@ async def test_h6_is_refused_before_the_call_after_its_sixth_http_500(
 
 
 @pytest.mark.anyio
-async def test_h0_over_every_reporter_answered_http_500_and_stays_accepted(
-    replay_fixture: ReplayFixture,
+async def test_h0_is_refused_after_http_500_for_one_reporter_as_for_every_reporter(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
 ) -> None:
-    """``H0`` over every reporter in 1995 answered HTTP 500, which settles nothing of #29: the
-    value stays accepted until a narrower count answers it
+    """``H0`` answered HTTP 500 for every reporter and for Switzerland alone in 1995, its last
+    year before ``H1``: the classification fails, not the breadth, so ``count_data`` and
+    ``get_data`` refuse it before the call as they refuse ``H6``, naming ``HS``
     (https://github.com/xippios/sdk-comtrade/issues/29)."""
-    replay_fixture("get", "count_cl_code_h0_1995", match_params=COUNT_ONLY)
-    every_reporter: dict[str, Any] = {
-        "period": "1995",
-        "partner_code": "0",
-        "cmd_code": "TOTAL",
-        "flow_code": "X",
-    }
-    with pytest.raises(UpstreamError) as info:
-        await api.get_count_only("C", "A", "H0", **every_reporter)
-    assert info.value.status == 500
-    assert validate_get("C", "A", "H0", period="1995")["cl_code"] == "H0"
+    year: dict[str, Any] = {"period": "1995", "partner_code": "0", "cmd_code": "TOTAL"}
+    # The count for Switzerland alone is mounted first, the only one that names a reporter.
+    one = replay_fixture("get", "count_cl_code_h0_ch_1995", match_params=["reporterCode"])
+    every = replay_fixture("get", "count_cl_code_h0_1995", match_params=COUNT_ONLY)
+    for route, case, query in [
+        (every, "count_cl_code_h0_1995", {**year, "flow_code": "X"}),
+        (one, "count_cl_code_h0_ch_1995", {**year, "reporter_code": "757"}),
+    ]:
+        with pytest.raises(UpstreamError) as info:
+            await api.get_count_only("C", "A", "H0", **query)
+        assert info.value.status == 500
+        assert sent_query(route) == recorded_query(load_fixture(GET / f"{case}.json"))
+    sent = len(respx_mock.calls)
+    assert params.UNANSWERED_CL_CODES == {"H6": "HS", "H0": "HS"}
+    for task in (tasks.count_data_async, tasks.get_data_async):
+        with pytest.raises(InvalidRequestError) as refused:
+            await task(**{**CH_EXPORTS_2023, "cl_code": "H0", "period": "1995"})
+        assert str(refused.value) == (
+            "cl_code 'H0' is answered with HTTP 500 by UN Comtrade's data/v1/get. Nothing was "
+            "sent. Ask for 'HS' instead: its rows name the edition each reporter used in "
+            "classification_code."
+        )
+    assert len(respx_mock.calls) == sent
 
 
 def test_cmd_code_all_is_counted_without_a_classification_file(

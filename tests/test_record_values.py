@@ -7,20 +7,25 @@ run is answered from memory by recordings of this package, served at the request
 chooses.
 """
 
+import dataclasses
 import importlib.util
 import json
 import sys
+import threading
+import time
 from collections.abc import Callable
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, ClassVar
 
 import httpx
 import pytest
 import respx
+from xippios.core import AsyncClient
 from xippios.core.testing import FixtureResponse, fixture_path, load_fixture
 
-from xippios.comtrade._client import API_KEY_ENV, BASE_URL
+from xippios.comtrade._client import API_KEY_ENV, BASE_URL, auth, config
 from xippios.comtrade.api.get import UPSTREAM_NAMES as GET_NAMES
 from xippios.comtrade.api.get_bilateral_data import UPSTREAM_NAMES as BILATERAL_NAMES
 from xippios.comtrade.api.get_da import UPSTREAM_NAMES as GET_DA_NAMES
@@ -46,22 +51,30 @@ def load_script() -> ModuleType:
 values = load_script()
 
 
+@pytest.fixture(autouse=True)
+def _no_pace(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The run waits no pace after an answer in a test answered from memory; a test marked
+    ``rate_limited`` keeps it, as it keeps the client's limiter."""
+    if "rate_limited" not in request.keywords:
+        monkeypatch.setattr(values, "PACE", 0.0, raising=False)
+
+
 # What a run sends, read from the code.
 
 
-def test_a_run_sends_at_most_29_requests_25_of_them_keyed() -> None:
-    """25 keyed recordings and 4 keyless ones, each sent once by core's ``send_once``: 29
-    attempts at most, 25 of them with the key."""
+def test_a_run_sends_at_most_28_requests_24_of_them_keyed() -> None:
+    """24 keyed recordings and 4 keyless ones, each sent once by core's ``send_once``: 28
+    attempts at most, 24 of them with the key."""
     requests = values.REQUESTS
-    assert values.LIMIT == len(requests) == 29
-    assert values.KEYED == sum(request.keyed for request in requests) == 25
+    assert values.LIMIT == len(requests) == 28
+    assert values.KEYED == sum(request.keyed for request in requests) == 24
     assert values.KEYLESS == sum(not request.keyed for request in requests) == 4
     by_issue: dict[tuple[int, bool], int] = {}
     for request in requests:
         key = (request.issue, request.keyed)
         by_issue[key] = by_issue.get(key, 0) + 1
     assert by_issue == {
-        (29, True): 21,
+        (29, True): 20,
         (30, True): 4,
         (31, False): 2,
         (28, False): 1,
@@ -81,10 +94,14 @@ def test_the_keyed_recordings_go_first_then_the_keyless_ones() -> None:
 
 
 def recorded_requests() -> set[tuple[str, tuple[tuple[str, str], ...]]]:
-    """The path and query of every request that a recording under ``tests/fixtures/`` sent."""
+    """The path and query of every request that a recording under ``tests/fixtures/``
+    answers: an HTTP 429, upstream's refusal of the pace, answers none."""
     found = set()
     for path in FIXTURES.rglob("*.json"):
-        url = httpx.URL(json.loads(path.read_text("utf-8"))["request"]["url"])
+        recorded = json.loads(path.read_text("utf-8"))
+        if recorded["response"]["status"] == 429:
+            continue
+        url = httpx.URL(recorded["request"]["url"])
         found.add((url.path, tuple(sorted(url.params.multi_items()))))
     return found
 
@@ -92,8 +109,8 @@ def recorded_requests() -> set[tuple[str, tuple[tuple[str, str], ...]]]:
 def test_no_request_asks_again_what_a_recording_answers() -> None:
     """Each request has a fixture of its own, which no committed recording holds, and none
     repeats the request of a recording, the answers of the run that stopped at ``H0`` among
-    them, but ``recent``, tried again on purpose: so a fixture the run keeps is copied to
-    ``tests/fixtures/`` without replacing one."""
+    them, but ``recent``, tried again on purpose, and ``H1``, whose request drew HTTP 429: so a
+    fixture the run keeps is copied to ``tests/fixtures/`` without replacing one."""
     targets = [(request.wrapper, request.case) for request in values.REQUESTS]
     assert len(set(targets)) == len(targets)
     for wrapper, case in targets:
@@ -105,7 +122,7 @@ def test_no_request_asks_again_what_a_recording_answers() -> None:
         if (request.path, tuple(sorted(request.params.items()))) in recorded
     }
     assert repeated == {"ch_recent_tried_again"}
-    assert len({(request.path, tuple(request.params.items())) for request in values.REQUESTS}) == 29
+    assert len({(request.path, tuple(request.params.items())) for request in values.REQUESTS}) == 28
 
 
 def test_each_query_is_spelled_as_its_wrapper_spells_it() -> None:
@@ -137,14 +154,14 @@ def test_each_count_of_29_names_its_reporters_and_one_year() -> None:
     recording ties to a reporter for four reporters, so that the breadth that answered
     ``H0`` with HTTP 500 is not asked again."""
     counts = [r for r in values.REQUESTS if r.issue == 29 and r.wrapper == "get"]
-    assert len(counts) == 14
+    assert len(counts) == 13
     for request in counts:
         reporters = request.params["reporterCode"].split(",")
         assert len(reporters) in (1, 4), request.case
         assert len(request.params["period"]) == 4, request.case
         assert request.params["countOnly"] == "true", request.case
     one = {r.path.rsplit("/", 1)[1] for r in counts if "," not in r.params["reporterCode"]}
-    assert one == {"H0", "H1", "H2", "H3", "H4", "H5", "S1", "S2", "S3"}
+    assert one == {"H1", "H2", "H3", "H4", "H5", "S1", "S2", "S3"}
 
 
 def test_a_probe_goes_on_after_http_500_alone() -> None:
@@ -177,11 +194,11 @@ ANSWERS = {
 }
 """The answer each operation is served with: one row of its own recordings."""
 SERVER_ERRORS = {
-    "count_cl_code_h0_ch_1995": recorded("get", "count_cl_code_h0_1995"),
+    "count_cl_code_h1_ch_2000": recorded("get", "count_cl_code_h0_ch_1995"),
     "ch_recent_tried_again": recorded("get_world_share", "ch_recent"),
 }
-"""The HTTP 500 that ``H0`` over every reporter and ``recent`` were answered with, served at
-the new tries."""
+"""The HTTP 500 that ``H0`` for one reporter and ``recent`` were answered with, served at the
+count of ``H1`` and at the new try of ``recent``."""
 
 Answer = FixtureResponse | httpx.Response | Exception
 
@@ -191,8 +208,9 @@ class Upstream:
 
     NOT RECORDED at these queries: each request is answered with a recording of its
     operation, ``count_ch_exports_2023`` for a count and the HTTP 500 of ``H0`` and ``recent``
-    at their new tries; a test asserts only what was sent and what the run keeps of it, never
-    what UN Comtrade answers to these queries (conventions §10, kind 3).
+    at the count of ``H1`` and the new try of ``recent``; a test asserts only what was sent and
+    what the run keeps of it, never what UN Comtrade answers to these queries (conventions §10,
+    kind 3).
     """
 
     def __init__(self, router: respx.MockRouter) -> None:
@@ -243,10 +261,10 @@ def kept(folder: Path, number: int) -> Path:
 def test_a_run_sends_each_request_once_and_keeps_each_answer(
     upstream: Upstream, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The whole run: 29 requests in their order, each once, the key with the 25 keyed ones
+    """The whole run: 28 requests in their order, each once, the key with the 24 keyed ones
     and none with the 4 of the public operation, and each answer kept as its fixture with its
-    line in the manifest. The HTTP 500 of ``H0`` and of ``recent`` are kept, and the run goes
-    on after them."""
+    line in the manifest. An HTTP 500 of a count and of ``recent`` is kept, and the run goes on
+    after it."""
     assert values.main(["--keep", str(tmp_path)]) == 0
     assert len(upstream.sent) == values.LIMIT
     assert [case_of(request) for request in upstream.sent] == list(values.REQUESTS)
@@ -256,30 +274,30 @@ def test_a_run_sends_each_request_once_and_keeps_each_answer(
         assert fixture.request.url == str(sent.url)
         assert KEY_HEADER.lower() not in json.dumps(fixture.model_dump(mode="json")).lower()
     rows = manifest(tmp_path)
-    assert [row[0] for row in rows] == [str(number) for number in range(1, 30)]
-    assert rows[0][1:5] == ["#29", "get/count_cl_code_h0_ch_1995.json", "key", "500"]
+    assert [row[0] for row in rows] == [str(number) for number in range(1, 29)]
+    assert rows[0][1:5] == ["#29", "get/count_cl_code_h1_ch_2000.json", "key", "500"]
     assert rows[0][7:9] == ["-", "-"]
-    assert rows[27][1:5] == [
+    assert rows[26][1:5] == [
         "#28",
         "get_world_share/ch_recent_tried_again.json",
         "no key",
         "500",
     ]
-    assert rows[27][7:9] == ["-1", "0"]
+    assert rows[26][7:9] == ["-1", "0"]
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == (
-        "sending at most 29 requests to https://comtradeapi.un.org through xippios-comtrade's "
-        "client, each once: 25 with the key, 4 without; 29 attempts at most"
+        "sending at most 28 requests to https://comtradeapi.un.org through xippios-comtrade's "
+        "client, each once: 24 with the key, 4 without; 28 attempts at most"
     )
     assert lines[1] == (
-        "1/29 #29 get/count_cl_code_h0_ch_1995: HTTP 500, "
-        f"{len(SERVER_ERRORS['count_cl_code_h0_ch_1995'].content):,} bytes: "
+        "1/28 #29 get/count_cl_code_h1_ch_2000: HTTP 500, "
+        f"{len(SERVER_ERRORS['count_cl_code_h1_ch_2000'].content):,} bytes: "
         "Something went wrong. Please try again."
     )
     assert lines[2] == (
-        f"2/29 #29 get/count_cl_code_h1_ch_2000: HTTP 200, count 32, {len(COUNTED.content):,} bytes"
+        f"2/28 #29 get/count_cl_code_h2_iq_2023: HTTP 200, count 32, {len(COUNTED.content):,} bytes"
     )
-    assert lines[-1] == "sent 29 requests, 25 with the key"
+    assert lines[-1] == "sent 28 requests, 24 with the key"
 
 
 def test_an_empty_answer_and_a_refusal_are_kept_and_the_run_goes_on(
@@ -298,7 +316,7 @@ def test_an_empty_answer_and_a_refusal_are_kept_and_the_run_goes_on(
             403, json={"statusCode": 403, "message": "User not allowed"}
         ),
         "count_cl_code_s1_ch_1970": recorded("get", "count_cl_code_be5"),
-        "count_cl_code_h1_ch_2000": recorded("get", "count_zero_ch_1900"),
+        "count_cl_code_h2_iq_2023": recorded("get", "count_zero_ch_1900"),
         "ch_world_2023": recorded("get_trade_balance", "ch_world_1900_empty"),
     }
     assert values.main(["--keep", str(tmp_path)]) == 0
@@ -306,19 +324,19 @@ def test_an_empty_answer_and_a_refusal_are_kept_and_the_run_goes_on(
     rows = {row[2]: row for row in manifest(tmp_path)}
     refused = rows["get/count_cl_code_s1_ch_1970.json"]
     assert (refused[4], refused[7], refused[8]) == ("400", "-", "-")
-    zero = rows["get/count_cl_code_h1_ch_2000.json"]
+    zero = rows["get/count_cl_code_h2_iq_2023.json"]
     assert (zero[4], zero[7]) == ("200", "0")
     empty = rows["get_trade_balance/ch_world_2023.json"]
     assert (empty[4], empty[7], empty[8]) == ("200", "0", "0")
     assert rows["get_bilateral_data/ch_us_exports_2023_cl_code_be4.json"][4] == "403"
-    fixture = load_fixture(kept(tmp_path, 7))
+    fixture = load_fixture(kept(tmp_path, 6))
     assert fixture.response.status == 400
     assert json.loads(fixture.response.body or "")["error"] == "Invalid parameter value"
     out = capsys.readouterr().out
-    assert "18/29 #29 get_bilateral_data/ch_us_exports_2023_cl_code_be4: HTTP 403, " in out
+    assert "17/28 #29 get_bilateral_data/ch_us_exports_2023_cl_code_be4: HTTP 403, " in out
     assert ": User not allowed\n" in out
     assert (
-        "7/29 #29 get/count_cl_code_s1_ch_1970: HTTP 400, "
+        "6/28 #29 get/count_cl_code_s1_ch_1970: HTTP 400, "
         f"{len(recorded('get', 'count_cl_code_be5').content):,} bytes: Invalid parameter value "
         "(The field clCode is invalid)\n"
     ) in out
@@ -366,7 +384,7 @@ def test_the_run_stops_after_an_answer_that_ends_it(
     """The answer that ends the run is kept with its line, and no request follows it: the
     run returns 1, its last line naming the requests sent and the reason."""
     answer, reason = STOPS[stop]
-    number = 16  # getTradeBalance with BE5, which probes no server error
+    number = 15  # getTradeBalance with BE5, which probes no server error
     upstream.answers = {values.REQUESTS[number - 1].case: answer()}
     assert values.main(["--keep", str(tmp_path)]) == 1
     assert len(upstream.sent) == number
@@ -383,7 +401,7 @@ def test_a_probe_of_http_500_stops_at_another_server_error(
 ) -> None:
     """A request that probes HTTP 500 goes on after that answer alone: an HTTP 503 ends the
     run there too."""
-    upstream.answers = {"count_cl_code_h0_ch_1995": server_error()}
+    upstream.answers = {"count_cl_code_h1_ch_2000": server_error()}
     assert values.main(["--keep", str(tmp_path)]) == 1
     assert len(upstream.sent) == 1
     assert kept(tmp_path, 1).exists()
@@ -401,21 +419,21 @@ def test_the_run_stops_at_a_failure_in_transit(
 
     The failure is an input of the test, not an answer from UN Comtrade.
     """
-    number = 26  # the first request without the key
+    number = 25  # the first request without the key
     upstream.answers = {values.REQUESTS[number - 1].case: httpx.ConnectError("refused")}
     assert values.main(["--keep", str(tmp_path)]) == 1
     assert len(upstream.sent) == number
     assert len(manifest(tmp_path)) == number - 1
     assert not kept(tmp_path, number).exists()
     last = capsys.readouterr().out.splitlines()[-1]
-    assert last.startswith(f"stopped after {number} requests, 25 with the key: TransportError: ")
+    assert last.startswith(f"stopped after {number} requests, 24 with the key: TransportError: ")
 
 
 def test_the_run_stops_at_its_limit_before_sending(upstream: Upstream, tmp_path: Path) -> None:
     """A run that has sent ``LIMIT`` requests sends no further one."""
     run = values.Run(tmp_path)
     run.sent = values.LIMIT
-    with pytest.raises(values.Stop, match=r"^the limit of 29 requests, 29 sent$"):
+    with pytest.raises(values.Stop, match=r"^the limit of 28 requests, 28 sent$"):
         run.send(values.REQUESTS[0])
     assert upstream.sent == []
 
@@ -437,3 +455,64 @@ def test_without_the_key_nothing_is_sent(
         values.main(["--keep", str(tmp_path / "run")])
     assert upstream.sent == []
     assert not (tmp_path / "run").exists()
+
+
+# The pace, against a local server.
+
+SLOW = 1.0
+"""How long the local server takes to answer, in seconds: less than the client's 1.5 s between
+starts, as the HTTP 500 that came back before the run's HTTP 429 did."""
+
+
+class SlowUpstream(BaseHTTPRequestHandler):
+    """A server on this machine that answers each request after ``SLOW`` seconds, keeping when
+    each arrived and when its answer went out.
+
+    NOT RECORDED: its answer, ``{"count": 0, "data": []}``, has no upstream shape and is an
+    input of the test, not an answer from UN Comtrade (conventions §10, kind 5).
+    """
+
+    arrived: ClassVar[list[float]] = []
+    answered: ClassVar[list[float]] = []
+
+    def do_GET(self) -> None:
+        self.arrived.append(time.monotonic())
+        time.sleep(SLOW)
+        body = b'{"count": 0, "data": []}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+        self.wfile.flush()
+        self.answered.append(time.monotonic())
+
+    def log_message(self, format: str, *args: Any) -> None:
+        """Print nothing."""
+
+
+@pytest.mark.network
+@pytest.mark.rate_limited
+def test_the_run_waits_its_pace_after_each_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A slow answer leaves the next request ``PACE`` behind it, not the client's 1.5 s behind
+    the start of the slow one: the HTTP 429 "Rate limit is exceeded. Try again in 1 seconds."
+    came back 0.26 s after the answer before it
+    (``tests/fixtures/get/count_cl_code_h1_ch_2000_rate_limited.json``)."""
+    SlowUpstream.arrived.clear()
+    SlowUpstream.answered.clear()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), SlowUpstream)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        local = dataclasses.replace(config, base_url=f"http://127.0.0.1:{server.server_port}")
+        monkeypatch.setattr(values, "client", AsyncClient(local, auth=auth))
+        run = values.Run(tmp_path)
+        run.send(values.REQUESTS[0])
+        run.send(values.REQUESTS[1])
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert len(SlowUpstream.arrived) == 2
+    assert SlowUpstream.arrived[1] - SlowUpstream.answered[0] >= 1.5
