@@ -21,7 +21,9 @@ a comma is refused; ``joined`` writes a list as the comma-separated text UN Comt
 finds and says that nothing was sent after its first sentence (conventions §5, sdk-core
 ADR-0061, decision 7): a code of a packaged list or table by core's ``check`` of its
 declaration in ``codes.py``, in core's words, and a period, a product code and a day by their
-shape, in the package's.
+shape, in the package's. ``check_cmd_codes`` then judges the product codes that
+``file_cmd_codes`` picks against the classification file that a task fetches without the
+key, and says that the file was asked for.
 """
 
 import functools
@@ -77,6 +79,7 @@ from xippios.comtrade.models import (
 
 __all__ = [
     "CL_CODES_FROM_SPEC",
+    "FILE_ASKED",
     "PACKAGE",
     "PACKAGED_LISTS",
     "PACKAGED_TABLES",
@@ -84,7 +87,9 @@ __all__ = [
     "TOOLS_FLOW_CODES",
     "Codes",
     "TextCodes",
+    "check_cmd_codes",
     "classification_files",
+    "file_cmd_codes",
     "joined",
     "validate_bilateral_data",
     "validate_classification_file",
@@ -441,6 +446,72 @@ def _check_cmd_code(value: TextCodes | None, cl_code: str) -> None:
                 f"cmd_code {member!r} is not a {cl_code} product code: use 'TOTAL', 'AG2', "
                 f"'AG4', 'AG6' or codes made of {example}"
             )
+
+
+def file_cmd_codes(cl_code: str, cmd_code: TextCodes | None) -> list[str]:
+    """The product codes of ``cmd_code`` that the classification file of ``cl_code`` judges.
+
+    None of ``TOTAL`` and ``AG1`` to ``AG6``, which read no file, and none where ``cl_code``
+    has no file, ``BE`` and ``TM`` (``CL_CODES_FROM_SPEC``), whose codes keep the check by
+    shape alone. A validator checked each code's shape before, so each is a text.
+    """
+    if cmd_code is None or cl_code in CL_CODES_FROM_SPEC:
+        return []
+    return [
+        str(member)
+        for member in _members("cmd_code", cmd_code)
+        if not _KEYWORD.fullmatch(str(member))
+    ]
+
+
+FILE_ASKED = "The file was asked for without the key, and nothing else was sent."
+"""What a refusal after the classification file says was sent (conventions §5)."""
+
+
+def _named(pairs: Sequence[tuple[str, str]]) -> str:
+    """Codes with their text in prose, ``52 (52 - Transport equipment, other)``.
+
+    A text's runs of white space are collapsed, as core's refusals show a name (sdk-core
+    ADR-0045, decision 3).
+    """
+    return ", ".join(f"{code} ({' '.join(text.split())})" for code, text in pairs)
+
+
+def check_cmd_codes(cl_code: str, codes: Sequence[str], listed: Mapping[str, str]) -> None:
+    """Refuse the first of ``codes`` that the classification file of ``cl_code`` lacks.
+
+    ``listed`` holds the file's codes, each to its text. A code passes where the file holds
+    it as written, a wildcard where a code of the file begins with what precedes its ``*``
+    or ``?``. UN Comtrade counts 0 for a product code it does not have ("A code that
+    upstream does not have counts 0"), so the tasks refuse it after the file and before
+    the keyed call (https://github.com/xippios/sdk-comtrade/issues/32).
+
+    Raises:
+        InvalidRequestError: Naming the code, the file, the closest codes by core's
+            ``closest``, ``list_commodities`` and that the file alone was asked for; not
+            core's ``UnknownCode``, whose text speaks of a packaged list.
+    """
+    file = f"{cl_code}.json"
+    for code in codes:
+        stem = code.rstrip("*?")
+        if stem == code:
+            if code in listed:
+                continue
+            first = f"cmd_code {code!r} is not a code of UN Comtrade's classification file {file}"
+        else:
+            if any(known.startswith(stem) for known in listed):
+                continue
+            first = (
+                f"cmd_code {code!r} matches no code of UN Comtrade's classification file "
+                f"{file}: none begins with {stem!r}"
+            )
+        near = closest(stem, listed)
+        hint = f" Did you mean {_named(near)}?" if near else ""
+        raise InvalidRequestError(
+            f"{first}.{hint} {FILE_ASKED} list_commodities({cl_code!r}) lists the codes "
+            f"{over_mcp('list_commodities')}.",
+            source=SOURCE,
+        )
 
 
 def _set(**arguments: Any) -> dict[str, Any]:

@@ -37,7 +37,9 @@ src/xippios/comtrade/
                    validate_get(), validate_datasets(), validate_trade_balance(),
                    validate_bilateral_data(), validate_world_share(),
                    validate_classification_file(), validate_code_list() and
-                   validate_reference_category()
+                   validate_reference_category(); then file_cmd_codes(), the product
+                   codes that a classification file judges, and check_cmd_codes(), which
+                   refuses the first that the file a task fetched lacks
   reference/       ten lists named after the parameter, <param>.json, and five tables named
                    after upstream's file: Reporters, partnerAreas, country_area_code_iso,
                    TradeDataItems and ListofReferences; the package holds no enums.py
