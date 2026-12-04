@@ -200,10 +200,13 @@ def _sample(total: int, max_records: int, rows: int) -> str:
     )
 
 
-async def _check_cmd_codes(cl_code: str, cmd_code: TextCodes | None) -> None:
+async def _check_cmd_codes(
+    cl_code: str, cmd_code: TextCodes | None, *, every: bool = False
+) -> None:
     """Check the product codes of ``cmd_code`` against the classification file of ``cl_code``.
 
-    Only where a code needs the file (``params.file_cmd_codes``): it is fetched without the
+    Only where a code needs the file (``params.file_cmd_codes``, ``every`` for the tasks of
+    ``data/v1/get``, which take ``ALL`` without it): it is fetched without the
     key, as ``list_commodities`` fetches it, and the client's cache keeps it for the life of
     the process. A task calls this after its validator, so that every refusal that needs no
     request comes first and says that nothing was sent, and before its keyed call
@@ -212,7 +215,7 @@ async def _check_cmd_codes(cl_code: str, cmd_code: TextCodes | None) -> None:
     Raises:
         InvalidRequestError: A code the file lacks (``params.check_cmd_codes``).
     """
-    codes = file_cmd_codes(cl_code, cmd_code)
+    codes = file_cmd_codes(cl_code, cmd_code, every=every)
     if not codes:
         return
     fetched = await api.reference(f"{cl_code}.json", Commodity)
@@ -276,15 +279,17 @@ async def count_data_async(
             it), an edition ``"H0"`` to ``"H5"``, SITC ``"SS"``, ``"S1"`` to ``"S4"``, BEC
             ``"B4"``, ``"B5"``, for services EBOPS ``"EB"``, ``"EB02"``, ``"EB10"``,
             ``"EB10S"``; also ``"BE"`` and ``"TM"``, which the spec lists and upstream
-            accepts. ``"H6"`` is valid but upstream answered it with HTTP 500 on every
-            recorded try (two reporters, two product codes); ``"HS"`` rows carry the edition
+            accepts. ``"H6"`` is refused before the call, since upstream answered it with
+            HTTP 500 on every recorded try: ask for ``"HS"``, whose rows carry the edition
             the reporter used, e.g. ``classification_code`` ``"H6"`` for Switzerland 2023.
         reporter_code: Reporting areas as UN Comtrade's numeric codes, one or a list, e.g.
             ``"757"`` Switzerland, ``842`` USA, ``"276"`` Germany, ``"156"`` China,
             ``[757, 842]``, as ``list_reporters`` lists them. Some differ from ISO numeric
             codes: Switzerland is 757, not 756. Omit for every reporter.
         period: Years ``"2023"`` (annual) or months ``"202305"`` (monthly), one or a list
-            of at most 12, e.g. ``["2021", "2022", "2023"]``.
+            of at most 12, e.g. ``["2021", "2022", "2023"]``. A month with ``freq_code``
+            ``"A"`` or a year with ``"M"`` is refused before the call, since upstream
+            answers either with no row.
         partner_code: Partner areas, one or a list, as ``list_partners`` lists them:
             ``"0"`` World (the total over all partners), ``"276"`` Germany. Omit for every
             partner, one row each.
@@ -292,7 +297,9 @@ async def count_data_async(
             ``list_partners``; ``"0"`` is the total.
         cmd_code: Product codes of ``cl_code``, one or a list, as
             ``list_commodities(cl_code)`` lists them: ``"TOTAL"`` for all goods,
-            ``"AG2"``, ``"AG4"``, ``"AG6"`` for every code at that level, codes such as
+            ``"ALL"`` for every product code of the classification (Switzerland's 2023
+            exports count 50,644 records with it, 32 with ``"TOTAL"``), ``"AG2"``,
+            ``"AG4"``, ``"AG6"`` for every code at that level, codes such as
             ``"0901"`` or ``"090111"``, wildcards such as ``"27??"`` (every four-digit code
             under 27) or ``"27*"``. For services the classification files name ``"200"``
             (EB, EB02, EB10) or ``"S"`` (EB10S) as the total; recorded counts confirm
@@ -300,8 +307,8 @@ async def count_data_async(
             the classification file of ``cl_code`` lacks, or a wildcard that begins none of
             its codes, raises ``InvalidRequestError`` with the closest codes before the
             keyed call; the file is fetched once per process, without the key, and not for
-            ``"TOTAL"`` or ``"AG1"`` to ``"AG6"``. ``"BE"`` and ``"TM"`` have no file, so
-            their codes are checked by shape alone.
+            ``"TOTAL"``, ``"ALL"`` or ``"AG1"`` to ``"AG6"``. ``"BE"`` and ``"TM"`` have no
+            file, so their codes are checked by shape alone.
         flow_code: Trade flows, one or a list: ``"X"`` exports, ``"M"`` imports,
             ``"RX"`` re-exports, ``"RM"`` re-imports, also ``"DX"``, ``"FM"``, ``"MIP"``,
             ``"MOP"``, ``"XIP"``, ``"XOP"``, ``"MIF"``, ``"XIF"``; e.g. ``["M", "X"]``.
@@ -311,10 +318,10 @@ async def count_data_async(
         mot_code: Modes of transport, one or a list: ``"0"`` the total, ``"1000"`` air,
             ``"2100"`` sea, ``"3100"`` railway, ``"3200"`` road, ``"9100"`` pipelines and
             cables. Omit for every mode, one row each.
-        mos_code: A service's mode of supply, ``"0"`` or ``"1"``, the values a recording
+        mos_code: A service's mode of supply, ``"0"`` to ``"4"``, the values a recording
             shows filtering: Switzerland's 2023 service exports in ``"EB10"`` counted one
-            row with ``"0"`` and none with ``"1"``. Any other value, ``"Mode 1"`` to
-            ``"Mode 4"`` of ``list_codes("mosCode")`` among them, is refused before the
+            row with ``"0"`` and none with ``"1"`` to ``"4"``. Any other value, ``"Mode 1"``
+            to ``"Mode 4"`` of ``list_codes("mosCode")`` among them, is refused before the
             call, since upstream answered ``"Mode 1"`` with HTTP 400.
         aggregate_by: Upstream parameters to aggregate the results over, one or a list
             from ``cmdCode``, ``period``, ``partnerCode``, ``partner2Code``,
@@ -347,9 +354,9 @@ async def count_data_async(
         breakdown_mode=breakdown_mode,
         include_desc=include_desc,
     )
-    # AWAITS RECORDING (#26, #28, #29): the Args of cl_code and mos_code, and the
-    # classifications and flows that count 0, once the recordings settle them.
-    await _check_cmd_codes(cl_code, cmd_code)
+    # AWAITS RECORDING (#29): the Args of cl_code and flow_code on the classifications and
+    # flows that count 0 so far, once the recordings settle them.
+    await _check_cmd_codes(cl_code, cmd_code, every=True)
     sent = joined(request)
     answer = await api.get_count_only(**sent)
     return Result(data=answer.payload.count, meta=_meta(request, answer.retrieved_at))
@@ -395,15 +402,17 @@ async def get_data_async(
             it), an edition ``"H0"`` to ``"H5"``, SITC ``"SS"``, ``"S1"`` to ``"S4"``, BEC
             ``"B4"``, ``"B5"``, for services EBOPS ``"EB"``, ``"EB02"``, ``"EB10"``,
             ``"EB10S"``; also ``"BE"`` and ``"TM"``, which the spec lists and upstream
-            accepts. ``"H6"`` is valid but upstream answered it with HTTP 500 on every
-            recorded try (two reporters, two product codes); ``"HS"`` rows carry the edition
+            accepts. ``"H6"`` is refused before the call, since upstream answered it with
+            HTTP 500 on every recorded try: ask for ``"HS"``, whose rows carry the edition
             the reporter used, e.g. ``classification_code`` ``"H6"`` for Switzerland 2023.
         reporter_code: Reporting areas as UN Comtrade's numeric codes, one or a list, e.g.
             ``"757"`` Switzerland, ``842`` USA, ``"276"`` Germany, ``"156"`` China,
             ``[757, 842]``, as ``list_reporters`` lists them. Some differ from ISO numeric
             codes: Switzerland is 757, not 756. Omit for every reporter.
         period: Years ``"2023"`` (annual) or months ``"202305"`` (monthly), one or a list
-            of at most 12, e.g. ``["2021", "2022", "2023"]``.
+            of at most 12, e.g. ``["2021", "2022", "2023"]``. A month with ``freq_code``
+            ``"A"`` or a year with ``"M"`` is refused before the call, since upstream
+            answers either with no row.
         partner_code: Partner areas, one or a list, as ``list_partners`` lists them:
             ``"0"`` World (the total over all partners), ``"276"`` Germany. Omit for every
             partner, one row each.
@@ -411,7 +420,9 @@ async def get_data_async(
             ``list_partners``; ``"0"`` is the total.
         cmd_code: Product codes of ``cl_code``, one or a list, as
             ``list_commodities(cl_code)`` lists them: ``"TOTAL"`` for all goods,
-            ``"AG2"``, ``"AG4"``, ``"AG6"`` for every code at that level, codes such as
+            ``"ALL"`` for every product code of the classification (Switzerland's 2023
+            exports count 50,644 records with it, 32 with ``"TOTAL"``), ``"AG2"``,
+            ``"AG4"``, ``"AG6"`` for every code at that level, codes such as
             ``"0901"`` or ``"090111"``, wildcards such as ``"27??"`` (every four-digit code
             under 27) or ``"27*"``. For services the classification files name ``"200"``
             (EB, EB02, EB10) or ``"S"`` (EB10S) as the total; recorded counts confirm
@@ -419,8 +430,8 @@ async def get_data_async(
             the classification file of ``cl_code`` lacks, or a wildcard that begins none of
             its codes, raises ``InvalidRequestError`` with the closest codes before the
             keyed call; the file is fetched once per process, without the key, and not for
-            ``"TOTAL"`` or ``"AG1"`` to ``"AG6"``. ``"BE"`` and ``"TM"`` have no file, so
-            their codes are checked by shape alone.
+            ``"TOTAL"``, ``"ALL"`` or ``"AG1"`` to ``"AG6"``. ``"BE"`` and ``"TM"`` have no
+            file, so their codes are checked by shape alone.
         flow_code: Trade flows, one or a list: ``"X"`` exports, ``"M"`` imports,
             ``"RX"`` re-exports, ``"RM"`` re-imports, also ``"DX"``, ``"FM"``, ``"MIP"``,
             ``"MOP"``, ``"XIP"``, ``"XOP"``, ``"MIF"``, ``"XIF"``; e.g. ``["M", "X"]``.
@@ -430,10 +441,10 @@ async def get_data_async(
         mot_code: Modes of transport, one or a list: ``"0"`` the total, ``"1000"`` air,
             ``"2100"`` sea, ``"3100"`` railway, ``"3200"`` road, ``"9100"`` pipelines and
             cables. Omit for every mode, one row each.
-        mos_code: A service's mode of supply, ``"0"`` or ``"1"``, the values a recording
+        mos_code: A service's mode of supply, ``"0"`` to ``"4"``, the values a recording
             shows filtering: Switzerland's 2023 service exports in ``"EB10"`` counted one
-            row with ``"0"`` and none with ``"1"``. Any other value, ``"Mode 1"`` to
-            ``"Mode 4"`` of ``list_codes("mosCode")`` among them, is refused before the
+            row with ``"0"`` and none with ``"1"`` to ``"4"``. Any other value, ``"Mode 1"``
+            to ``"Mode 4"`` of ``list_codes("mosCode")`` among them, is refused before the
             call, since upstream answered ``"Mode 1"`` with HTTP 400.
         aggregate_by: Upstream parameters to aggregate the results over, one or a list
             from ``cmdCode``, ``period``, ``partnerCode``, ``partner2Code``,
@@ -475,9 +486,9 @@ async def get_data_async(
         include_desc=include_desc,
         max_records=max_records,
     )
-    # AWAITS RECORDING (#26, #28, #29): the Args of cl_code and mos_code, and the
-    # classifications and flows that count 0, once the recordings settle them.
-    await _check_cmd_codes(cl_code, cmd_code)
+    # AWAITS RECORDING (#29): the Args of cl_code and flow_code on the classifications and
+    # flows that count 0 so far, once the recordings settle them.
+    await _check_cmd_codes(cl_code, cmd_code, every=True)
     sent = joined(request)
     counted = {name: value for name, value in sent.items() if name != "max_records"}
     reads: list[datetime] = []

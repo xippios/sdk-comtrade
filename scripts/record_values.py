@@ -2,35 +2,33 @@
 
 The package accepts values that no recording shows upstream answering with rows, and offers
 variants that no recording covers. One run asks each once and keeps its answer as a fixture,
-``REQUESTS`` in this order:
+``REQUESTS`` in this order, none of them a request that a recording under ``tests/fixtures/``
+answers already:
 
-- three probes of the tariff-line operations that no task wraps yet,
-  ``data/v1/getTariffline``, the same with ``countOnly`` and ``data/v1/getDaTariffline``:
-  whether the free key reaches them, or the spec's HTTP 403 "User not allowed"
-  (https://github.com/xippios/sdk-comtrade/issues/24);
-- then 32 recordings with the key: a month with ``freqCode`` ``A`` and a year with ``M`` on
-  ``data/v1/get`` (https://github.com/xippios/sdk-comtrade/issues/31), ``cmdCode=ALL``
-  (https://github.com/xippios/sdk-comtrade/issues/76), ``clCode=H6`` once more
-  (https://github.com/xippios/sdk-comtrade/issues/28), ``mosCode`` ``2``, ``3`` and ``4``
-  (https://github.com/xippios/sdk-comtrade/issues/26), the twelve classifications and two
-  flows counted 0 so far, each on a year it was in use and over every reporter, and ``BE4``,
-  ``BE5`` and ``EBSDMX`` on both Tools and ``BE5`` on ``getDa``
-  (https://github.com/xippios/sdk-comtrade/issues/29), and ``flowCode=M`` on
-  ``getBilateralData`` and ``getTradeBalance`` with ``aggregateBy``, with
-  ``breakdownMode=plus`` and without ``includeDesc``
+- 21 with the key on the classifications and flows that count 0 so far
+  (https://github.com/xippios/sdk-comtrade/issues/29): fourteen counts of ``data/v1/get``,
+  then ``BE4``, ``BE5`` and ``EBSDMX`` on both Tools and ``BE5`` on ``getDa``. Each count
+  names its reporters, since the count of ``H0`` over every reporter answered HTTP 500. An
+  HS edition or a SITC revision is counted for one reporter in a year it reported in that
+  edition or revision, as ``EDITIONS`` gives each with its reason; a value that no recording
+  ties to a reporter, ``BE``, ``EB``, ``EB10S``, ``MIF`` and ``XIF``, for the four reporters
+  of ``FOUR_REPORTERS`` in 2020. A count of rows proves the value, and a count of 0 leaves it
+  unproven, as a count of 0 over every reporter would;
+- then 4 with the key: ``flowCode=M`` on ``getBilateralData`` and ``getTradeBalance`` with
+  ``aggregateBy``, with ``breakdownMode=plus`` and without ``includeDesc``
   (https://github.com/xippios/sdk-comtrade/issues/30);
 - then 4 without the key on ``public/v1/getWorldShare``: the month with ``A`` and the year
-  with ``M``, ``period=recent`` once more, and neither ``reporterCode`` nor ``period``
-  (https://github.com/xippios/sdk-comtrade/issues/75).
+  with ``M`` (https://github.com/xippios/sdk-comtrade/issues/31), ``period=recent`` once more
+  (https://github.com/xippios/sdk-comtrade/issues/28), and last neither ``reporterCode`` nor
+  ``period`` (https://github.com/xippios/sdk-comtrade/issues/75).
 
-That is ``LIMIT``, 39 requests: ``KEYED``, 35, with the key in ``COMTRADE_API_KEY``, which
+That is ``LIMIT``, 29 requests: ``KEYED``, 25, with the key in ``COMTRADE_API_KEY``, which
 the run checks by name before it starts and never reads, and ``KEYLESS``, 4, without it.
 Each is sent by core's ``send_once`` through this package's client, its pace of one request
 every 1.5 s and its quota policy: once, never retried, never answered from the cache and
-never stored in it (sdk-core ADR-0066, decision 3). So a run makes at most 39 attempts, 35
+never stored in it (sdk-core ADR-0066, decision 3). So a run makes at most 29 attempts, 25
 of them keyed. Each query is built as the package's wrappers build it, by their
-``UPSTREAM_NAMES``; the two tariff-line operations, which no wrapper serves yet, take the
-spec's names in the spec's order.
+``UPSTREAM_NAMES``.
 
 ``--keep DIR`` runs it once: each answer is written to DIR as it arrives, as the fixture
 ``<wrapper>/<case>.json`` that core's ``write_fixture`` lays out, so that a fixture the
@@ -38,11 +36,12 @@ package keeps is copied to ``tests/fixtures/`` as it stands, with its line in
 ``manifest.tsv``: its number, the issue it answers, the fixture, whether the key was sent,
 the status, the content type, the bytes, upstream's ``count``, the rows of ``data`` and the
 time it was recorded. The run stops after the answer that ends it, which it keeps: HTTP 429,
-HTTP 401, an HTTP 403 that names the quota, or a 5xx other than the HTTP 500 that ``H6`` and
-``recent`` were answered with before and that their requests probe again. It stops at a
-failure in transit, at an answer it cannot keep and at ``LIMIT``, and is not sent again: a
-folder that holds a manifest is refused. An empty answer and a refusal are answers, kept, and
-the run goes on. Run from the repository root, with the key in the environment::
+HTTP 401, an HTTP 403 that names the quota, or a 5xx, but the HTTP 500 that a request
+probes (``Request.probes_500``): the counts of #29, ``recent`` and the answer of every
+reporter and every period, which ``H6``, ``H0`` and ``recent`` were answered with before. It
+stops at a failure in transit, at an answer it cannot keep and at ``LIMIT``, and is not sent
+again: a folder that holds a manifest is refused. An empty answer and a refusal are answers,
+kept, and the run goes on. Run from the repository root, with the key in the environment::
 
     uv run python scripts/record_values.py --keep .local/record-values
 """
@@ -81,13 +80,14 @@ class Request:
         issue: The public issue of sdk-comtrade whose question the answer settles, e.g. 29.
         wrapper: The fixture's directory, its operation's wrapper (conventions §10), e.g.
             ``"get"``.
-        case: The fixture's name, e.g. ``"count_cl_code_h0_1995"``.
+        case: The fixture's name, e.g. ``"count_cl_code_h0_ch_1995"``.
         path: The request's path, e.g. ``"/data/v1/get/C/A/H0"``.
         params: Its query, in upstream's spelling and order.
         keyed: Whether the key is sent; the public operations go without it.
         settles: What its answer settles.
-        server_error: Whether a 5xx is the answer it probes, HTTP 500 having answered the
-            value on every earlier try: such an answer is kept and the run goes on.
+        probes_500: Whether HTTP 500 is an answer it probes, one that answered its value or
+            its breadth before: that answer is kept and the run goes on; another 5xx ends
+            the run.
     """
 
     issue: int
@@ -97,42 +97,22 @@ class Request:
     params: dict[str, str]
     keyed: bool
     settles: str
-    server_error: bool = False
+    probes_500: bool = False
 
-
-CH_EXPORTS: dict[str, Any] = {
-    "reporter_code": "757",
-    "period": "2023",
-    "partner_code": "0",
-    "cmd_code": "TOTAL",
-    "flow_code": "X",
-}
-"""Switzerland's 2023 exports to the World, all goods: the query of the recorded counts."""
 
 COUNT = {"countOnly": "true"}
 """What ``api.get_count_only`` adds to the query of ``data/v1/get``."""
 
 
-def _get(
-    issue: int, case: str, codes: str, settles: str, *, count: bool = True, **query: Any
-) -> Request:
-    """A request of ``data/v1/get`` for ``codes``, e.g. ``"C/A/HS"``, a count by default."""
-    params = upstream_query(GET_NAMES, **query)
+def _count(case: str, codes: str, settles: str, **query: Any) -> Request:
+    """A count of #29 on ``data/v1/get`` for ``codes``, e.g. ``"C/A/H0"``, to the World.
+
+    It probes HTTP 500, which answered ``H6`` and ``H0`` before.
+    """
+    params = upstream_query(GET_NAMES, **{"partner_code": "0", **query})
     return Request(
-        issue, "get", case, f"/{GET}/{codes}", {**params, **COUNT} if count else params, True,
-        settles,
-    )  # fmt: skip
-
-
-def _every_reporter(issue: int, codes: str, year: str, settles: str, **query: Any) -> Request:
-    """A count of ``data/v1/get`` over every reporter, exports to the World, in ``year``."""
-    cl_code = codes.rsplit("/", 1)[1].lower()
-    flow = query.get("flow_code", "X")
-    case = f"count_cl_code_{cl_code}_{year}"
-    if flow != "X":
-        case = f"count_flow_code_{flow.lower()}_{year}"
-    query = {"period": year, "partner_code": "0", "cmd_code": "TOTAL", "flow_code": "X", **query}
-    return _get(issue, case, codes, settles, **query)
+        29, "get", case, f"/{GET}/{codes}", {**params, **COUNT}, True, settles, probes_500=True
+    )
 
 
 def _tools(issue: int, wrapper: str, case: str, codes: str, settles: str, **query: Any) -> Request:
@@ -149,34 +129,14 @@ def _tools(issue: int, wrapper: str, case: str, codes: str, settles: str, **quer
 
 
 def _world_share(
-    issue: int, case: str, codes: str, settles: str, *, server_error: bool = False, **query: Any
+    issue: int, case: str, codes: str, settles: str, *, probes_500: bool = False, **query: Any
 ) -> Request:
     """A request of ``public/v1/getWorldShare``, sent without the key."""
     return Request(
         issue, "get_world_share", case, f"/{WORLD_SHARE}/{codes}",
-        upstream_query(WORLD_SHARE_NAMES, **query), False, settles, server_error,
+        upstream_query(WORLD_SHARE_NAMES, **query), False, settles, probes_500,
     )  # fmt: skip
 
-
-TARIFF_LINE = {
-    "reporterCode": "757",
-    "period": "2023",
-    "partnerCode": "76",
-    "cmdCode": "090111",
-    "flowCode": "M",
-}
-"""Switzerland's 2023 imports from Brazil of coffee, not roasted, not decaffeinated, HS
-``090111``: a narrow query of tariff lines that should hold rows, in the spec's names."""
-
-SERVICES: dict[str, Any] = {
-    "reporter_code": "757",
-    "period": "2023",
-    "partner_code": "0",
-    "cmd_code": "200",
-    "flow_code": "X",
-}
-"""Switzerland's 2023 service exports to the World, ``200`` the total of ``EB10``: the query of
-the recorded counts of ``mosCode`` ``0`` and ``1``."""
 
 TOOLS_CH_WORLD = {"reporter_code": "757", "period": "2023", "partner_code": "0"}
 """Switzerland and the World in 2023, the query of the recorded ``getTradeBalance`` answers."""
@@ -185,87 +145,62 @@ TOOLS_CH_US = {"reporter_code": "757", "period": "2023", "partner_code": "842"}
 """Switzerland and the USA in 2023, the query of the recorded ``getBilateralData`` answers."""
 
 EDITIONS = (
-    ("C/A/H0", "1995"),
-    ("C/A/H1", "2000"),
-    ("C/A/H2", "2005"),
-    ("C/A/H3", "2010"),
-    ("C/A/H4", "2015"),
-    ("C/A/H5", "2020"),
-    ("C/A/S1", "1970"),
-    ("C/A/S2", "1980"),
-    ("C/A/S3", "1990"),
-    ("C/A/BE", "2015"),
-)
-"""The goods classifications counted 0 for Switzerland's 2023, each with a year it was in use:
-an HS edition before the next one came in, as Switzerland's datasets of 2010 to 2023 name
-``H3`` to ``H6``; a revision of SITC before the next; BEC in a year of HS ``H4``."""
+    ("H0", "757", "ch", "1995",
+     "Switzerland's dataset of 1995, the last year of HS 1992 before HS 1996, by the editions "
+     "it reported from their first year in 2012, 2017 and 2022"),
+    ("H1", "757", "ch", "2000",
+     "Switzerland's dataset of 2000, a year of HS 1996 before HS 2002, by the same reading"),
+    ("H2", "368", "iq", "2023",
+     "Iraq's dataset of 2023, which getDa names H2 (tests/fixtures/get_da/all_reporters_2023)"),
+    ("H3", "757", "ch", "2010",
+     "Switzerland's dataset of 2010, which getDa names H3 (tests/fixtures/get_da/ch_13_periods)"),
+    ("H4", "757", "ch", "2015", "Switzerland's dataset of 2015, which getDa names H4 (the same)"),
+    ("H5", "757", "ch", "2020", "Switzerland's dataset of 2020, which getDa names H5 (the same)"),
+    ("S1", "757", "ch", "1970",
+     "Switzerland's dataset of 1970, which getWorldShare lists, before HS, under SITC Rev. 1"),
+    ("S2", "757", "ch", "1980",
+     "Switzerland's dataset of 1980, which getWorldShare lists, before HS, under SITC Rev. 2"),
+    ("S3", "757", "ch", "1990",
+     "Switzerland's dataset of 1990, a year of SITC Rev. 3, as S4 answered Switzerland's 2023 "
+     "when it was the revision in use"),
+)  # fmt: skip
+"""The HS editions and SITC revisions counted 0 for Switzerland's 2023, each with one reporter
+and a year it reported in that edition or revision, and the reason: its classification code,
+the reporter's code, the fixture's word for it, the year, and why it holds rows."""
+
+FOUR_REPORTERS = "757,842,276,156"
+"""Switzerland, the USA, Germany and China: the reporters of a count of a value that no
+recording ties to a reporter, ``BE``, ``EB``, ``EB10S``, ``MIF`` and ``XIF``, so that a value
+any of them reports counts rows, without the breadth of every reporter."""
+
+CHECKS = (
+    ("count_cl_code_be_four_reporters_2020", "C/A/BE", {"cmd_code": "TOTAL"},
+     "whether BE, BEC as the spec names it, answers rows for four reporters in 2020"),
+    ("count_cl_code_eb_four_reporters_2020", "S/A/EB", {"cmd_code": "200"},
+     "whether EB, combined EBOPS, answers rows for four reporters in 2020, 200 its total"),
+    ("count_cl_code_eb10s_four_reporters_2020", "S/A/EB10S", {"cmd_code": "S"},
+     "whether EB10S answers rows for four reporters in 2020, S its total"),
+    ("count_flow_code_mif_four_reporters_2020", "C/A/HS",
+     {"cmd_code": "TOTAL", "flow_code": "MIF"},
+     "whether flowCode MIF answers rows for four reporters in 2020"),
+    ("count_flow_code_xif_four_reporters_2020", "C/A/HS",
+     {"cmd_code": "TOTAL", "flow_code": "XIF"},
+     "whether flowCode XIF answers rows for four reporters in 2020"),
+)  # fmt: skip
+"""The counts of the values that no recording ties to a reporter, each with what it settles."""
 
 REQUESTS: tuple[Request, ...] = (
-    Request(
-        24, "get_tariffline", "ch_coffee_imports_from_brazil_2023",
-        "/data/v1/getTariffline/C/A/HS", TARIFF_LINE, True,
-        'whether the free key reaches getTariffline, or the spec\'s HTTP 403 "User not allowed"',
-    ),
-    Request(
-        24, "get_tariffline", "count_ch_coffee_imports_from_brazil_2023",
-        "/data/v1/getTariffline/C/A/HS", {**TARIFF_LINE, **COUNT}, True,
-        "whether countOnly counts tariff lines, so that a task can count first",
-    ),
-    Request(
-        24, "get_da_tariffline", "ch_2023", "/data/v1/getDaTariffline/C/A/HS",
-        {"reporterCode": "757", "period": "2023"}, True,
-        "whether the free key reaches getDaTariffline",
-    ),
-    _get(
-        31, "ch_exports_freq_code_a_period_202301", "C/A/HS",
-        "what data/v1/get answers to a month with freqCode A: data, none or a refusal",
-        count=False, **{**CH_EXPORTS, "period": "202301", "breakdown_mode": "classic"},
-    ),
-    _get(
-        31, "ch_exports_freq_code_m_period_2023", "C/M/HS",
-        "what data/v1/get answers to a year with freqCode M: its months, none or a refusal",
-        count=False, **{**CH_EXPORTS, "breakdown_mode": "classic"},
-    ),
-    _get(
-        76, "count_ch_exports_2023_cmd_code_all", "C/A/HS",
-        "whether data/v1/get takes cmdCode=ALL, and how its count compares with TOTAL's 32",
-        **{**CH_EXPORTS, "cmd_code": "ALL"},
-    ),
-    Request(
-        28, "get", "count_cl_code_h6_tried_again", f"/{GET}/C/A/H6",
-        {**upstream_query(GET_NAMES, **CH_EXPORTS), **COUNT}, True,
-        "whether H6 still answers HTTP 500, or counts rows", server_error=True,
+    *(
+        _count(
+            f"count_cl_code_{cl_code.lower()}_{word}_{year}", f"C/A/{cl_code}",
+            f"whether {cl_code} answers rows for {why}",
+            reporter_code=reporter, period=year, cmd_code="TOTAL",
+        )
+        for cl_code, reporter, word, year, why in EDITIONS
     ),
     *(
-        _get(
-            26, f"count_services_eb10_mos_code_{mode}", "S/A/EB10",
-            f"whether mosCode={mode} filters, beside the recorded 0 (1 row) and 1 (none)",
-            **SERVICES, mos_code=mode,
-        )
-        for mode in ("2", "3", "4")
-    ),
-    *(
-        _every_reporter(
-            29, codes, year, f"whether {codes[4:]} answers rows over every reporter in {year}"
-        )
-        for codes, year in EDITIONS
-    ),
-    _get(
-        29, "count_cl_code_eb_2020", "S/A/EB",
-        "whether EB answers rows over every reporter in 2020, 200 its total",
-        period="2020", partner_code="0", cmd_code="200", flow_code="X",
-    ),
-    _get(
-        29, "count_cl_code_eb10s_2020", "S/A/EB10S",
-        "whether EB10S answers rows over every reporter in 2020, S its total",
-        period="2020", partner_code="0", cmd_code="S", flow_code="X",
-    ),
-    *(
-        _every_reporter(
-            29, "C/A/HS", "2020", f"whether flowCode {flow} answers rows over every reporter",
-            flow_code=flow,
-        )
-        for flow in ("MIF", "XIF")
+        _count(case, codes, settles, reporter_code=FOUR_REPORTERS, period="2020", **query)
+        for case, codes, query, settles in CHECKS
     ),
     *(
         _tools(
@@ -322,22 +257,23 @@ REQUESTS: tuple[Request, ...] = (
     ),
     _world_share(
         28, "ch_recent_tried_again", "C/A",
-        "whether period=recent still answers HTTP 500, or rows", server_error=True,
+        "whether period=recent still answers HTTP 500, or rows", probes_500=True,
         reporter_code="757", period="recent",
     ),
     _world_share(
         75, "every_reporter_every_period", "C/A",
-        "whether getWorldShare cuts an answer of every reporter and period at 500 rows",
+        "whether getWorldShare cuts an answer of every reporter and period at 500 rows, or "
+        "fails at its breadth", probes_500=True,
     ),
 )  # fmt: skip
-"""Each request of a run, in the order it is sent: the tariff-line probes, the keyed
-recordings, then the keyless ones."""
+"""Each request of a run, in the order it is sent: #29's checks, #30's keyed recordings, then
+the keyless ones, the answer of every reporter and every period last."""
 
-LIMIT = 39
+LIMIT = 29
 """The most requests a run sends, each once: ``REQUESTS``."""
 
-KEYED = 35
-"""The requests that send the key: the three probes and 32 recordings."""
+KEYED = 25
+"""The requests that send the key: #29's 21 and #30's 4."""
 
 KEYLESS = 4
 """The requests of the public operation, without the key."""
@@ -412,8 +348,8 @@ def ends_the_run(request: Request, response: httpx.Response) -> str | None:
         return "HTTP 401, the key refused"
     if status == 403 and "quota" in response.text.lower():
         return "HTTP 403 naming the quota"
-    if status >= 500 and not request.server_error:
-        return f"HTTP {status}, a server error that no request of the run probes"
+    if status >= 500 and not (status == 500 and request.probes_500):
+        return f"HTTP {status}, a server error that this request does not probe"
     return None
 
 

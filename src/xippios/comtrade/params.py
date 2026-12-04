@@ -79,6 +79,7 @@ from xippios.comtrade.models import (
 
 __all__ = [
     "CL_CODES_FROM_SPEC",
+    "EVERY_CMD_CODE",
     "FILE_ASKED",
     "FILTERING_MOS_CODES",
     "PACKAGE",
@@ -200,22 +201,32 @@ def _refused(first: str, rest: str = "") -> InvalidRequestError:
     return InvalidRequestError(f"{first}. {_UNSENT}{' ' + rest if rest else ''}", source=SOURCE)
 
 
-# AWAITS RECORDING (#26, #28, #29, #31, #75): each value below is the state before the
-# recordings of scripts/record_values.py, which settle it.
+# AWAITS RECORDING (#28, #29, #31, #75): UNANSWERED_PERIODS, TOOLS_CL_CODES, WORLD_SHARE_CUT
+# and the validators of UNANSWERED_FREQUENCIES but validate_get hold the state before the
+# recordings of scripts/record_values.py that settle them.
 
-UNANSWERED_FREQUENCIES: frozenset[tuple[str, str]] = frozenset()
-"""The pairs of ``freq_code`` and the frequency a period's form implies that UN Comtrade does
-not answer with data, each refused before the call: ``("A", "M")`` is a month with ``A``.
+UNANSWERED_FREQUENCIES: Mapping[str, frozenset[tuple[str, str]]] = {
+    "validate_get": frozenset({("A", "M"), ("M", "A")}),
+}
+"""For each validator, the pairs of ``freq_code`` and the frequency a period's form implies
+that its operations do not answer with data, each refused before the call: ``("A", "M")`` is a
+month with ``A``.
 
-A month, ``YYYYMM``, implies ``M`` and a year, ``YYYY``, ``A``. The seven tasks that take both
-refuse such a pair, naming the frequency the period implies
-(https://github.com/xippios/sdk-comtrade/issues/31).
+A month, ``YYYYMM``, implies ``M`` and a year, ``YYYY``, ``A``; the refusal names the frequency
+the period implies (https://github.com/xippios/sdk-comtrade/issues/31). ``data/v1/get``
+answered both pairs with HTTP 200 and no row for Switzerland's exports, which ``A`` with the
+year answers (``docs/upstream/OBSERVED.md``, "A month with ``A`` and a year with ``M`` answer
+no row"), so ``validate_get`` refuses them; a validator without its own recording refuses
+none.
 """
 
-UNANSWERED_CL_CODES: Mapping[str, str] = {}
+UNANSWERED_CL_CODES: Mapping[str, str] = {"H6": "HS"}
 """The classifications that ``data/v1/get`` answers with HTTP 500, each with the one to ask
 instead, refused before the call by ``count_data`` and ``get_data``
-(https://github.com/xippios/sdk-comtrade/issues/28)."""
+(https://github.com/xippios/sdk-comtrade/issues/28): ``H6`` answered HTTP 500 to every try
+(``docs/upstream/OBSERVED.md``, "The classification ``H6`` answers HTTP 500"), while the rows
+of ``HS`` name ``H6`` where a reporter used it.
+"""
 
 UNANSWERED_PERIODS: tuple[str, ...] = ()
 """The words of ``getWorldShare``'s ``period`` that it answers with HTTP 500, refused before
@@ -231,14 +242,22 @@ WORLD_SHARE_CUT: int | None = None
 that a call without ``reporter_code`` and ``period`` is refused before it is sent; ``None``
 where no recording shows the answer cut (https://github.com/xippios/sdk-comtrade/issues/75)."""
 
-FILTERING_MOS_CODES: tuple[str, ...] = ("0", "1")
+FILTERING_MOS_CODES: tuple[str, ...] = ("0", "1", "2", "3", "4")
 """The values of ``mosCode`` that a recording shows filtering, the ones ``mos_code`` takes.
 
 ``data/v1/get`` counted Switzerland's 2023 service exports in ``EB10`` one row with ``0`` and
-none with ``1``, and refused ``ModeOfSupply.json``'s ``Mode 1`` with HTTP 400
-(``tests/fixtures/get/count_services_eb10_mos_code_*.json``;
+none with ``1``, ``2``, ``3`` or ``4``, and refused ``ModeOfSupply.json``'s ``Mode 1`` with
+HTTP 400 (``docs/upstream/OBSERVED.md``, "``mosCode`` filters, though no spec lists it";
 https://github.com/xippios/sdk-comtrade/issues/26).
 """
+
+EVERY_CMD_CODE = re.compile(r"ALL", re.IGNORECASE)
+"""``cmdCode=ALL``, every product code of the classification, which ``data/v1/get`` answered
+and which reads no classification file, as ``TOTAL`` reads none: Switzerland's 2023 exports
+count 50,644 records with it, 32 with ``TOTAL`` (``docs/upstream/OBSERVED.md``,
+"``cmdCode=ALL`` counts more than ``TOTAL``";
+https://github.com/xippios/sdk-comtrade/issues/76). ``count_data`` and ``get_data`` take it;
+the Tools, which were not asked, do not."""
 
 
 def _members(argument: str, value: Codes) -> list[str | int]:
@@ -481,17 +500,21 @@ def _check_period(
         )
 
 
-def _check_frequency(freq_code: str, period: Codes | None, *, keyword: str | None = None) -> None:
+def _check_frequency(
+    validator: str, freq_code: str, period: Codes | None, *, keyword: str | None = None
+) -> None:
     """Refuse the first period whose implied frequency ``freq_code`` is not answered with.
 
-    A month implies ``M`` and a year ``A``; ``UNANSWERED_FREQUENCIES`` holds the pairs upstream
-    does not answer with data. ``_check_period`` checked each period's shape before.
+    A month implies ``M`` and a year ``A``; ``UNANSWERED_FREQUENCIES`` holds, for each
+    validator, the pairs its operations do not answer with data. ``_check_period`` checked
+    each period's shape before.
     """
-    if period is None or (keyword is not None and period == keyword):
+    pairs = UNANSWERED_FREQUENCIES.get(validator, frozenset())
+    if period is None or not pairs or (keyword is not None and period == keyword):
         return
     for member in _members("period", period):
         implied = "M" if len(str(member)) == 6 else "A"
-        if (freq_code, implied) in UNANSWERED_FREQUENCIES:
+        if (freq_code, implied) in pairs:
             form = "month" if implied == "M" else "year"
             raise _refused(
                 f"period {str(member)!r} is a {form}, which implies freq_code {implied!r}, "
@@ -547,27 +570,35 @@ def _check_max_records(value: object) -> None:
         )
 
 
-def _check_cmd_code(value: TextCodes | None, cl_code: str) -> None:
+def _check_cmd_code(value: TextCodes | None, cl_code: str, *, every: bool = False) -> None:
+    """Refuse the first product code of neither a keyword's nor its classification's shape.
+
+    ``every`` admits ``EVERY_CMD_CODE``, ``ALL``, which ``data/v1/get`` alone answered.
+    """
     if value is None:
         return
     shape, example = _CMD_SHAPES[_family(cl_code)]
+    words = "'TOTAL', 'ALL', 'AG2'" if every else "'TOTAL', 'AG2'"
     for member in _members("cmd_code", value):
         if not isinstance(member, str) or not (
-            _KEYWORD.fullmatch(member) or shape.fullmatch(member)
+            _KEYWORD.fullmatch(member)
+            or (every and EVERY_CMD_CODE.fullmatch(member))
+            or shape.fullmatch(member)
         ):
             raise _refused(
-                f"cmd_code {member!r} is not a {cl_code} product code: use 'TOTAL', 'AG2', "
+                f"cmd_code {member!r} is not a {cl_code} product code: use {words}, "
                 f"'AG4', 'AG6' or codes made of {example}"
             )
 
 
-def file_cmd_codes(cl_code: str, cmd_code: TextCodes | None) -> list[str]:
+def file_cmd_codes(cl_code: str, cmd_code: TextCodes | None, *, every: bool = False) -> list[str]:
     """The product codes of ``cmd_code`` that the classification file of ``cl_code`` judges.
 
-    None of ``TOTAL`` and ``AG1`` to ``AG6``, which read no file, and none where ``cl_code``
-    has no file, ``BE`` and ``TM`` (``CL_CODES_FROM_SPEC``) and a classification of the Tools
-    alone (``TOOLS_CL_CODES``), whose codes keep the check by shape alone. A validator checked
-    each code's shape before, so each is a text.
+    None of ``TOTAL`` and ``AG1`` to ``AG6``, which read no file, nor of ``ALL`` where
+    ``every`` admits it, and none where ``cl_code`` has no file, ``BE`` and ``TM``
+    (``CL_CODES_FROM_SPEC``) and a classification of the Tools alone (``TOOLS_CL_CODES``),
+    whose codes keep the check by shape alone. A validator checked each code's shape before,
+    so each is a text.
     """
     if cmd_code is None or cl_code not in classification_files():
         return []
@@ -575,6 +606,7 @@ def file_cmd_codes(cl_code: str, cmd_code: TextCodes | None) -> list[str]:
         str(member)
         for member in _members("cmd_code", cmd_code)
         if not _KEYWORD.fullmatch(str(member))
+        and not (every and EVERY_CMD_CODE.fullmatch(str(member)))
     ]
 
 
@@ -656,8 +688,9 @@ def validate_get(
 
     Coded parameters are checked against the packaged lists, reporter codes against
     ``Reporters.json`` and partner and second-partner codes against ``partnerAreas.json``,
-    each code of a list; periods and product codes by shape only, a period against
-    ``freq_code`` by ``UNANSWERED_FREQUENCIES``, a classification against
+    each code of a list; periods and product codes by shape only, ``ALL`` among the
+    keywords of a product code (``EVERY_CMD_CODE``), a period against ``freq_code`` by
+    ``UNANSWERED_FREQUENCIES``, a classification against
     ``UNANSWERED_CL_CODES``, ``mos_code`` against ``FILTERING_MOS_CODES`` and ``max_records``
     from 1 to ``RECORD_LIMIT``. Values are never rewritten. The checks run in the order of the
     arguments and the first problem ends them.
@@ -678,10 +711,10 @@ def validate_get(
     _check_answered_cl_code(cl_code)
     _check_areas("reporter_code", reporter_code, "reporter")
     _check_period(period)
-    _check_frequency(freq_code, period)
+    _check_frequency("validate_get", freq_code, period)
     _check_areas("partner_code", partner_code, "partner")
     _check_areas("partner2_code", partner2_code, "partner")
-    _check_cmd_code(cmd_code, cl_code)
+    _check_cmd_code(cmd_code, cl_code, every=True)
     _check_list("flow_code", flow_code, "flowCode")
     _check_list("customs_code", customs_code, "customsCode")
     _check_list("mot_code", mot_code, "motCode")
@@ -796,7 +829,7 @@ def validate_trade_balance(
     _check_cl_code(cl_code, TOOLS_CL_CODES)
     _check_areas("reporter_code", reporter_code, "reporter")
     _check_period(period)
-    _check_frequency(freq_code, period)
+    _check_frequency("validate_trade_balance", freq_code, period)
     _check_areas("partner_code", partner_code, "partner")
     _check_areas("partner2_code", partner2_code, "partner")
     _check_cmd_code(cmd_code, cl_code)
@@ -856,7 +889,7 @@ def validate_bilateral_data(
     _check_cl_code(cl_code, TOOLS_CL_CODES)
     _check_areas("reporter_code", reporter_code, "reporter")
     _check_period(period, max_periods=None)
-    _check_frequency(freq_code, period)
+    _check_frequency("validate_bilateral_data", freq_code, period)
     _check_areas("partner_code", partner_code, "partner")
     _check_cmd_code(cmd_code, cl_code)
     _check_tools_flow(flow_code)
@@ -917,7 +950,7 @@ def validate_datasets(
     _check_list("cl_code", cl_code, "clCode")
     _check_areas("reporter_code", reporter_code, "reporter")
     _check_period(period, max_periods=None)
-    _check_frequency(freq_code, period)
+    _check_frequency("validate_datasets", freq_code, period)
     _check_day("published_date_from", published_date_from)
     _check_day("published_date_to", published_date_to)
     return _set(
@@ -979,7 +1012,7 @@ def validate_world_share(
             "Name the periods, e.g. '2023', or leave period out for every period.",
         )
     _check_period(period, max_periods=None, keyword=RECENT)
-    _check_frequency(freq_code, period, keyword=RECENT)
+    _check_frequency("validate_world_share", freq_code, period, keyword=RECENT)
     return _set(
         type_code=type_code, freq_code=freq_code, reporter_code=reporter_code, period=period
     )

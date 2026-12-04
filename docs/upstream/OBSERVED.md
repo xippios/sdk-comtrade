@@ -152,26 +152,31 @@ and `tests/fixtures/get/count_services_eb10_mos_code_mode_1.json`.
 
 `clCode=H6`, which `ListofReferences.json` lists and the spec's enum for this operation lacks,
 answered HTTP 500 with `{"error": "Something went wrong. Please try again.", "details": null}`
-to all five tries, Switzerland and the USA, the product codes `TOTAL` and `01`, while a row of
-Switzerland's 2023 asked for in `HS` carries `H6`.
+to all six tries, Switzerland and the USA, the product codes `TOTAL` and `01`, the last six
+weeks after the first five, while a row of Switzerland's 2023 asked for in `HS` carries `H6`.
 
-Probe: 2026-10-23, `data/v1/get` with `countOnly`; samples
+Probe: 2026-10-23 and 2026-12-04, `data/v1/get` with `countOnly`; samples
 `tests/fixtures/get/count_cl_code_h6.json`, `tests/fixtures/get/count_cl_code_h6_retried.json`,
 `tests/fixtures/get/count_cl_code_h6_retried_later.json`,
-`tests/fixtures/get/count_cl_code_h6_usa.json` and
-`tests/fixtures/get/count_cl_code_h6_cmd_code_01.json`.
+`tests/fixtures/get/count_cl_code_h6_usa.json`,
+`tests/fixtures/get/count_cl_code_h6_cmd_code_01.json` and
+`tests/fixtures/get/count_cl_code_h6_tried_again.json`.
 
 ### The other classifications
 
 Switzerland's 2023 exports to the World, `TOTAL`, count 32 rows in `SS`, `S4`, `B4` and `B5`
 and none in `H0` to `H5` and `S1` to `S3`: a classification that a reporter did not report in
-answers no row, and no refusal.
+answers no row, and no refusal. Over every reporter, the exports to the World of 1995, the
+last year of `H0` before `H1`, counted in `H0` answered HTTP 500 with the body that `H6` is
+answered with; whether the classification or the breadth of the query drew it, the answer
+does not tell.
 
-Probe: 2026-10-23, `data/v1/get` with `countOnly`; samples
+Probe: 2026-10-23 and 2026-12-04, `data/v1/get` with `countOnly`; samples
 `tests/fixtures/get/count_cl_code_ss.json`, `tests/fixtures/get/count_cl_code_s4.json`,
 `tests/fixtures/get/count_cl_code_b4.json`, `tests/fixtures/get/count_cl_code_b5.json`,
 `tests/fixtures/get/count_cl_code_h0.json`, `tests/fixtures/get/count_cl_code_h5.json`,
-`tests/fixtures/get/count_cl_code_s1.json` and `tests/fixtures/get/count_cl_code_s3.json`.
+`tests/fixtures/get/count_cl_code_s1.json`, `tests/fixtures/get/count_cl_code_s3.json` and
+`tests/fixtures/get/count_cl_code_h0_1995.json`.
 
 ### `BE`, `TM`, `MIF` and `XIF`: values of the spec that the reference files lack
 
@@ -202,14 +207,19 @@ and `tests/fixtures/get/services_ch_exports_2023_eb10.json`.
 ### `mosCode` filters, though no spec lists it
 
 `mosCode`, which no spec lists, is accepted and filters: Switzerland's 2023 service exports in
-`EB10` count one row with `0` and none with `1`, and in `EB` none with `0`. `Mode 1`, a
-`mosCode` of `ModeOfSupply.json`, answers HTTP 400 naming `mosCode`.
+`EB10` count one row with `0` and none with `1`, `2`, `3` or `4`, and in `EB` none with `0`.
+`Mode 1`, a `mosCode` of `ModeOfSupply.json`, answers HTTP 400 naming `mosCode`. A count of
+none cannot tell a mode that Switzerland did not report from a value that upstream does not
+have.
 
-Probe: 2026-10-23, `data/v1/get` with `countOnly`; samples
+Probe: 2026-10-23 and 2026-12-04, `data/v1/get` with `countOnly`; samples
 `tests/fixtures/get/count_services_eb10_mos_code_0.json`,
 `tests/fixtures/get/count_services_eb10_mos_code_1.json`,
-`tests/fixtures/get/count_services_eb_mos_code_0.json` and
-`tests/fixtures/get/count_services_eb10_mos_code_mode_1.json`.
+`tests/fixtures/get/count_services_eb_mos_code_0.json`,
+`tests/fixtures/get/count_services_eb10_mos_code_mode_1.json`,
+`tests/fixtures/get/count_services_eb10_mos_code_2.json`,
+`tests/fixtures/get/count_services_eb10_mos_code_3.json` and
+`tests/fixtures/get/count_services_eb10_mos_code_4.json`.
 
 ### `maxRecords` caps the rows
 
@@ -217,6 +227,42 @@ Probe: 2026-10-23, `data/v1/get` with `countOnly`; samples
 Center shows the parameter as `maxrecords=500`, and no spec lists it.
 
 Probe: 2026-10-23, `data/v1/get`; sample `tests/fixtures/get/over_limit_max_records.json`.
+
+### A month with `A` and a year with `M` answer no row
+
+`freqCode=A` with the month `202301` and `freqCode=M` with the year `2023` answer HTTP 200 with
+`count` 0 and no row for Switzerland's exports to the World, `TOTAL`, `breakdownMode=classic`,
+which `A` with the year `2023` answers with one row. Neither is refused.
+
+Probe: 2026-10-23 and 2026-12-04, `data/v1/get`; samples
+`tests/fixtures/get/ch_exports_freq_code_a_period_202301.json`,
+`tests/fixtures/get/ch_exports_freq_code_m_period_2023.json` and
+`tests/fixtures/get/ch_exports_2023_breakdown_mode_classic.json`.
+
+### `cmdCode=ALL` counts more than `TOTAL`
+
+`cmdCode=ALL`, which no spec names, counts 50,644 records of Switzerland's 2023 exports to the
+World, where `TOTAL` counts 32. What the records are, every product code at every level of
+`HS` or another set, the count does not tell.
+
+Probe: 2026-10-23 and 2026-12-04, `data/v1/get` with `countOnly`; samples
+`tests/fixtures/get/count_ch_exports_2023_cmd_code_all.json` and
+`tests/fixtures/get/count_ch_exports_2023.json`.
+
+### The free key reaches the tariff lines
+
+`data/v1/getTariffline`, which no task wraps, answered the free key with 47 rows of
+Switzerland's 2023 imports of `090111` from Brazil, each with `classificationCode` `H6`,
+`customsCode` `C01` and one of four modes of transport. With `countOnly=true` the same query
+counts 10, not 47: what that count counts is unexplained. `data/v1/getDaTariffline` answered
+Switzerland's 2023 as one dataset in `H6` of 2,955,451 records. Neither answered HTTP 403,
+which the spec gives `getTariffline` for a free key not on its allow-list ("User not
+allowed").
+
+Probe: 2026-12-04, `data/v1/getTariffline` and `data/v1/getDaTariffline`; samples
+`tests/fixtures/get_tariffline/ch_coffee_imports_from_brazil_2023.json`,
+`tests/fixtures/get_tariffline/count_ch_coffee_imports_from_brazil_2023.json` and
+`tests/fixtures/get_da_tariffline/ch_2023.json`.
 
 ### The size of a row
 
