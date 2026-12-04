@@ -46,6 +46,7 @@ PACKAGE_TEXT = sorted(
         ROOT / "README.md",
         ROOT / "CLAUDE.md",
         ROOT / "docs" / "layout.md",
+        ROOT / "scripts" / "record_values.py",
         ROOT / "scripts" / "refresh_reference.py",
         ROOT / "scripts" / "refresh_upstream.py",
         *PACKAGE.rglob("*.py"),
