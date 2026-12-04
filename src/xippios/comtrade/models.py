@@ -214,14 +214,16 @@ class TradeDataTarifflineRecord(UpstreamModel):
     """One tariff line, ``components.schemas.TradeDataTarifflineRecord`` of ``public.json``.
 
     The 34 fields the schema lists, under their upstream names in snake_case, as
-    ``public/v1/previewTariffline`` and ``data/v1/getTariffline`` send them: a product code of
-    the reporter's own tariff, finer than the six digits of ``TradeDataRecord``, one row for
-    each customs procedure, mode of transport and second partner that the reporter records.
-    Unlike a row of final data, ``period`` is a number (``2023``), and no row carries
-    ``refYear``, ``refMonth``, the ``isEstimated`` flags or the aggregation fields. Codes stay
-    codes: ``partner2_code`` ``-1`` and ``mos_code`` ``"-1"`` stand as sent where the reporter
-    records no second partner or mode of supply; ``meta.notes`` says that the packaged lists
-    lack them. The ``*_desc`` and ``*_iso`` fields came ``None`` in every recorded row.
+    ``public/v1/previewTariffline`` and ``data/v1/getTariffline`` send them: the records of a
+    product code as the reporter files them, with as many digits as its dataset's
+    ``length_cmd_code``. Switzerland's 2023 imports of ``090111`` from Brazil came as 47 rows,
+    about twelve for each of four modes of transport, which no column but their quantities
+    and values tells apart. Unlike a row of final data, ``period`` is a number (``2023``), and
+    no row carries ``refYear``, ``refMonth``, the ``isEstimated`` flags or the aggregation
+    fields. Codes stay codes: ``partner2_code`` ``-1`` and ``mos_code`` ``"-1"`` stand as sent
+    where the reporter records no second partner or mode of supply; ``meta.notes`` says that
+    the packaged lists lack them. The ``*_desc`` and ``*_iso`` fields came ``None`` in every
+    recorded row.
 
     Every field is required: the schema has no ``required`` list, and all 34 are present in
     every recorded row, so a missing one is a ``ValidationError`` rather than a silent

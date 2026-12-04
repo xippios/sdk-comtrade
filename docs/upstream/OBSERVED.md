@@ -582,6 +582,47 @@ Probe: 2026-10-28 and 2026-12-04, `public/v1/getWorldShare`; samples
 Probe: 2026-10-28, `public/v1/getWorldShare`; sample
 `tests/fixtures/get_world_share/period_malformed.json`.
 
+### `preview` answers the total row alone
+
+`public/v1/preview`, asked without the key for Switzerland's 2023 exports of `TOTAL` to the
+World, answered one row, `count` 1: the total row, `customsCode` `C00`, `motCode` 0 and
+`partner2Code` 0, equal field for field to the total row of `data/v1/get`, which answered 32
+rows, one for each customs procedure and mode of transport beside it. Whether the preview
+answers any other breakdown is unrecorded.
+
+Probe: 2026-12-04, `public/v1/preview`; sample `tests/fixtures/preview/ch_exports_2023.json`,
+beside `tests/fixtures/get/ch_exports_2023.json`, recorded 2026-10-23.
+
+### `previewTariffline` answers the rows of `getTariffline`
+
+`public/v1/previewTariffline`, asked without the key for Switzerland's 2023 imports of
+`090111` from Brazil, answered the 47 rows that `data/v1/getTariffline` answered the key, in
+another order, with every `*Desc` and `*ISO` field null. The rows are 11 or 12 for each of four
+modes of transport, with one `customsCode`, `C01`, `partner2Code` -1 and `mosCode` `-1`, and no
+column but their quantities and values tells the rows of one mode apart.
+
+Probe: 2026-12-04, `public/v1/previewTariffline`; sample
+`tests/fixtures/preview_tariffline/ch_coffee_imports_from_brazil_2023.json`, beside
+`tests/fixtures/get_tariffline/ch_coffee_imports_from_brazil_2023.json`.
+
+### The twins of `getMetadata`, `getDA` and `getDATariffline` honour `reporterCode` and `period`
+
+The spec lists the three path parameters alone. With `reporterCode=757` and `period=2023`,
+`public/v1/getMetadata`, `public/v1/getDA` and `public/v1/getDATariffline` each answered
+Switzerland's 2023 alone, the dataset that its keyed operation answered, field for field.
+Without both, `public/v1/getMetadata` for annual HS goods answered every reporter's every
+dataset whole: 5,490 datasets of 215 reporters, periods 1988 to 2025, 6,594 notes, in a body
+of 5,100,846 bytes, cut at no 500 records. The answer passes the fixtures' cap of 256 KiB and
+is not kept.
+
+Probe: 2026-12-04, `public/v1/getMetadata`, `public/v1/getDA` and `public/v1/getDATariffline`;
+samples `tests/fixtures/public_get_metadata/ch_2023.json`,
+`tests/fixtures/public_get_da/ch_2023.json` and
+`tests/fixtures/public_get_da_tariffline/ch_2023.json`, beside the keyed
+`tests/fixtures/get_metadata/ch_2023.json` and `tests/fixtures/get_da/ch_2023.json`, recorded
+2026-10-23, and `tests/fixtures/get_da_tariffline/ch_2023.json`. The answer of every reporter
+and every period kept no recording.
+
 ## The reference files
 
 ### The reporter and partner tables share one code space

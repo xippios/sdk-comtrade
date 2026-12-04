@@ -8,24 +8,22 @@ retrieved_at, request).
 
 ## Scope
 
-Of UN Comtrade's API the package wraps eight of the 29 operations that its five API products
-document (`docs/upstream/apidocs/`). Of Comtrade it wraps the final data, `data/v1/get`, which
-`count_data` asks with `countOnly` and `get_data` asks for the rows, the availability of the
-datasets, `data/v1/getDa`, their publication notes, `data/v1/getMetadata`, and the release
-pipeline, `data/v1/getLiveUpdate`. Of Public it wraps the recent releases,
-`public/v1/getComtradeReleases`, and the shares of world trade, `public/v1/getWorldShare`, and
-of Comtrade Tools both operations, `tools/v1/getTradeBalance` and `tools/v1/getBilateralData`.
-Beside them the list tasks answer from UN Comtrade's public reference files, packaged with
-this version or fetched without the key. The twenty-one operations that no task wraps yet stand
-here with their public issues:
+Of UN Comtrade's API the package wraps thirteen of the 29 operations that its five API
+products document (`docs/upstream/apidocs/`). Of Comtrade it wraps the final data, `data/v1/get`,
+which `count_data` asks with `countOnly` and `get_data` asks for the rows, the availability of
+the datasets, `data/v1/getDa`, their publication notes, `data/v1/getMetadata`, and the release
+pipeline, `data/v1/getLiveUpdate`. Of Public, which needs no key, it wraps the recent releases,
+`public/v1/getComtradeReleases`, the shares of world trade, `public/v1/getWorldShare`, the two
+previews of final data and of tariff lines, `public/v1/preview` and
+`public/v1/previewTariffline`, and the twins of the metadata and of the availability,
+`public/v1/getMetadata`, `public/v1/getDA` and `public/v1/getDATariffline`. Of Comtrade Tools
+it wraps both operations, `tools/v1/getTradeBalance` and `tools/v1/getBilateralData`. Beside
+them the list tasks answer from UN Comtrade's public reference files, packaged with this
+version or fetched without the key. The sixteen operations that no task wraps yet stand here
+with their public issues:
 
-- The two previews of Public, `public/v1/preview` and `public/v1/previewTariffline`
-  (https://github.com/xippios/sdk-comtrade/issues/23).
 - The tariff-line data and its availability, `data/v1/getTariffline` and
   `data/v1/getDaTariffline` (https://github.com/xippios/sdk-comtrade/issues/24).
-- The keyless twins of the metadata and of the availability, `public/v1/getMetadata`,
-  `public/v1/getDA` and `public/v1/getDATariffline`
-  (https://github.com/xippios/sdk-comtrade/issues/25).
 - The unit values, the trade matrix and the two MBS series, `data/v1/getSUV`,
   `data/v1/getTradeMatrix`, `data/v1/getMBS` and `public/v1/getMBS`
   (https://github.com/xippios/sdk-comtrade/issues/43).
@@ -65,8 +63,8 @@ uv add "xippios-comtrade[http]"    # + FastAPI router
 ```
 
 Set `COMTRADE_API_KEY` in the environment. Nothing is read from files. The public
-operations (`get_comtrade_releases`, `get_world_share`) and the reference files need no
-key and send none.
+operations (`get_comtrade_releases`, `get_world_share`, the five tasks named `_preview`) and
+the reference files need no key and send none.
 
 ## 30-second example
 
@@ -160,6 +158,36 @@ get_comtrade_releases().data  # upstream's recent releases (newest first when re
 [share] = get_world_share("C", "A", reporter_code="757", period="2023").data  # keyless
 share.world_share, share.last_released  # Decimal('0.01651852126450239'), its release
 ```
+
+Without a key, the public previews answer one period and one product code a call, at most
+500 records, and the public twins of the metadata and the availability answer what the keyed
+tasks answer. `list_trade_data_items` says what each column of the data means, from the
+packaged `TradeDataItems.json`, without a call:
+
+```python
+from xippios.comtrade import (
+    get_data_availability_preview,
+    get_data_preview,
+    get_tariffline_availability_preview,
+    get_tariffline_data_preview,
+    list_trade_data_items,
+)
+
+ch = {"reporter_code": "757", "period": "2023"}  # one period: a second is refused
+world = {"partner_code": "0", "cmd_code": "TOTAL", "flow_code": "X"}
+[total] = get_data_preview("C", "A", "HS", **world, **ch).data  # the total row alone
+total.primary_value  # Decimal('419922543423.509'), as get_data's total row
+coffee = get_tariffline_data_preview(
+    "C", "A", "HS", partner_code="76", cmd_code="090111", flow_code="M", **ch
+).data  # 47 rows of Brazil's coffee, about twelve for each of four modes of transport
+[dataset] = get_data_availability_preview("C", "A", "HS", **ch).data  # as get_data_availability
+[lines] = get_tariffline_availability_preview("C", "A", "HS", **ch).data
+lines.total_records, lines.length_cmd_code  # 2955451 records; product codes of 6 digits
+[item.description for item in list_trade_data_items().data if item.data_item == "primaryValue"]
+```
+
+`get_metadata_preview` answers as `get_metadata` with `reporter_code` or `period`, and without
+either every reporter's every dataset, 5,490 for annual HS goods, about 5 MB.
 
 Two Tools operations, which upstream's spec marks "EXPERIMENTAL - USE SPARINGLY", put
 exports beside imports and a reporter's figures beside its partners' mirror figures:
@@ -267,6 +295,11 @@ the task takes a list.
 | `data/v1/getLiveUpdate` | `get_live_update()` | `comtrade_get_live_update` | alpha |
 | `public/v1/getComtradeReleases`, keyless | `get_comtrade_releases()` | `comtrade_get_comtrade_releases` | alpha |
 | `public/v1/getWorldShare/{typeCode}/{freqCode}`, keyless | `get_world_share(type_code, freq_code, *, reporter_code=None, period=None)` | `comtrade_get_world_share` | alpha |
+| `public/v1/preview/{typeCode}/{freqCode}/{clCode}`, keyless | `get_data_preview(type_code, freq_code, cl_code, *, reporter_code=, period=, partner_code=, cmd_code=, flow_code=)` | `comtrade_get_data_preview` | alpha |
+| `public/v1/previewTariffline/{typeCode}/{freqCode}/{clCode}`, keyless | `get_tariffline_data_preview(type_code, freq_code, cl_code, *, reporter_code=, period=, partner_code=, partner2_code=, cmd_code=, flow_code=, customs_code=, mot_code=)` | `comtrade_get_tariffline_data_preview` | alpha |
+| `public/v1/getMetadata/{typeCode}/{freqCode}/{clCode}`, keyless | `get_metadata_preview(type_code, freq_code, cl_code, *, reporter_code=, period=)` | `comtrade_get_metadata_preview` | alpha |
+| `public/v1/getDA/{typeCode}/{freqCode}/{clCode}`, keyless | `get_data_availability_preview(type_code, freq_code, cl_code, *, reporter_code=, period=)` | `comtrade_get_data_availability_preview` | alpha |
+| `public/v1/getDATariffline/{typeCode}/{freqCode}/{clCode}`, keyless | `get_tariffline_availability_preview(type_code, freq_code, cl_code, *, reporter_code=, period=)` | `comtrade_get_tariffline_availability_preview` | alpha |
 | `tools/v1/getTradeBalance/{typeCode}/{freqCode}/{clCode}` | `get_trade_balance(type_code, freq_code, cl_code, *, reporter_code=, period=, partner_code=, ...)` | `comtrade_get_trade_balance` | alpha; experimental upstream |
 | `tools/v1/getBilateralData/{typeCode}/{freqCode}/{clCode}` | `get_bilateral_data(type_code, freq_code, cl_code, *, reporter_code=, period=, partner_code=, cmd_code=, flow_code=, ...)`, returns `BilateralData` (`note`, `timestamp_requested`, the rows as `data`) | `comtrade_get_bilateral_data` | alpha; experimental upstream |
 | `files/v1/app/reference/Reporters.json`, packaged | `list_reporters(*, search=None)` | `comtrade_list_reporters` | alpha |
@@ -274,8 +307,9 @@ the task takes a list.
 | `files/v1/app/reference/{clCode}.json`, keyless | `list_commodities(cl_code, *, search=None)` | `comtrade_list_commodities` | alpha |
 | `files/v1/app/reference/` code lists and the spec's enums, packaged | `list_codes(param)` | `comtrade_list_codes` | alpha |
 | `files/v1/app/reference/ListofReferences.json`, packaged | `list_classifications(*, category=None)` | `comtrade_list_classifications` | alpha |
+| `files/v1/app/reference/TradeDataItems.json`, packaged | `list_trade_data_items()` | `comtrade_list_trade_data_items` | alpha |
 
-The package covers these fourteen tasks and requires xippios-core 0.5.x (`~=0.5.0`); 0.3.0
+The package covers these twenty tasks and requires xippios-core 0.5.x (`~=0.5.0`); 0.3.0
 does not work with core 0.5.0. The slices `get_bilateral_flows`, `get_world_trade` and
 `get_mirror_flows`, the ranking `get_top_partners` and `get_commodity_series`, which 0.3.0
 served, left after it: a task of a source fixes no filter, sort, rank or cut for the

@@ -45,7 +45,8 @@ src/xippios/comtrade/
                    list of them, and joined(), which sends a list as UN Comtrade's
                    comma-separated text; calls_of(), get_data's periods in calls of 12;
                    and the checks run before a call, each refusing the first problem:
-                   validate_get(), validate_datasets(), validate_trade_balance(),
+                   validate_get(), validate_datasets(), validate_preview(), which takes
+                   PREVIEW_PER_CALL periods and product codes, validate_trade_balance(),
                    validate_bilateral_data(), validate_world_share(),
                    validate_classification_file(), validate_code_list() and
                    validate_reference_category(); then file_cmd_codes(), the product
