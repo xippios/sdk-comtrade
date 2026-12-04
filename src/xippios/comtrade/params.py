@@ -498,8 +498,10 @@ def _check_period(
     """Refuse the first period of no year's or month's shape, then more periods than allowed.
 
     ``series`` takes up to ``SERIES.value`` periods, the ceiling in force, which core's check
-    refuses past it, saying that nothing was sent and, below 120, naming ``--split-periods``;
-    else ``max_periods`` bounds them, ``None`` for no bound.
+    refuses past it, saying that nothing was sent and, below 120, naming ``--split-periods``,
+    and refuses first a period listed twice, which past ``MAX_PERIODS`` could fall into two
+    calls and come back twice (``_check_once``); else ``max_periods`` bounds them, ``None``
+    for no bound, and a list goes to upstream as given.
     """
     if value is None:
         return
@@ -511,12 +513,28 @@ def _check_period(
                 "(YYYYMM, e.g. '202305')"
             )
     if series:
+        _check_once(members)
         SERIES.check(len(members))
     elif max_periods is not None and len(members) > max_periods:
         raise _refused(
             f"period lists {len(members)} periods; UN Comtrade takes at most {MAX_PERIODS} per "
             "call, so split the query by period"
         )
+
+
+def _check_once(members: list[str | int]) -> None:
+    """Refuse the first period listed twice, ``"2023"`` and ``2023`` being one period.
+
+    ``get_data`` sends more than ``MAX_PERIODS`` periods in calls and joins their rows, so a
+    period in two calls would come back twice and count twice toward ``RECORD_LIMIT``; it
+    refuses the repeat within one call too, so that its two paths agree
+    (https://github.com/xippios/sdk-comtrade/pull/96).
+    """
+    seen: set[str] = set()
+    for member in members:
+        if str(member) in seen:
+            raise _refused(f"period {member!r} is listed twice", "Ask for each period once.")
+        seen.add(str(member))
 
 
 def calls_of(period: Codes | None) -> list[list[str | int]]:

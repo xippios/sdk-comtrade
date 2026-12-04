@@ -205,7 +205,9 @@ whole list, and `meta.notes` names the periods that no row holds: a period that 
 has not released answers no row, as a period without trade does. A call after the first that
 fails raises its error naming the periods answered before it, and nothing is returned.
 `aggregate_by` naming `period` and `max_records`, which one call alone answers, are refused
-before any request past 12 periods; `count_data` and `get_trade_balance` take 12.
+before any request past 12 periods; `count_data` and `get_trade_balance` take 12. A period
+listed twice is refused before any request, in a list of any length, since past 12 periods
+its calls would return its rows twice.
 
 ```python
 years = [str(year) for year in range(2010, 2024)]  # 14 years: calls of 12 and of 2

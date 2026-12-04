@@ -526,9 +526,11 @@ async def get_data_async(
             call, each call's in upstream's order. A call after the first that fails raises
             its error naming the periods answered before it, and nothing is returned.
             ``meta.notes`` names the periods that no row holds: a period that UN Comtrade has
-            not released answers no row, as a period without trade does. A month with
-            ``freq_code`` ``"A"`` or a year with ``"M"`` is refused before the call, since
-            upstream answers either with no row.
+            not released answers no row, as a period without trade does. A period listed
+            twice, ``"2023"`` and ``2023`` among them, is refused before the call, since past
+            12 periods its calls would return its rows twice. A month with ``freq_code``
+            ``"A"`` or a year with ``"M"`` is refused before the call, since upstream answers
+            either with no row.
         partner_code: Partner areas, one or a list, as ``list_partners`` lists them:
             ``"0"`` World (the total over all partners), ``"276"`` Germany. Omit for every
             partner, one row each.
