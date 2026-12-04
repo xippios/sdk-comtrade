@@ -80,6 +80,8 @@ from xippios.comtrade.models import (
     ComtradeRelease,
     CountryAreaCodeIso,
     DataAvailability,
+    DataAvailabilityTariffline,
+    DataAvailabilityTarifflineResponse,
     LiveUpdateRecord,
     MetadataDataset,
     PartnerArea,
@@ -88,6 +90,7 @@ from xippios.comtrade.models import (
     TradeBalanceRecord,
     TradeDataItem,
     TradeDataRecord,
+    TradeDataTarifflineRecord,
     WorldShare,
 )
 from xippios.comtrade.params import (
@@ -169,13 +172,17 @@ def test_the_key_is_the_one_variable_and_the_tool_set_takes_what_tasks_declares(
     assert "comtrade_list_" in tasks.MCP_INSTRUCTIONS
 
 
-FOURTEEN = [
+TWENTY = [
     "count_data", "get_bilateral_data", "get_comtrade_releases", "get_data",
-    "get_data_availability", "get_live_update", "get_metadata", "get_trade_balance",
+    "get_data_availability", "get_data_availability_preview", "get_data_preview",
+    "get_live_update", "get_metadata", "get_metadata_preview",
+    "get_tariffline_availability_preview", "get_tariffline_data_preview", "get_trade_balance",
     "get_world_share", "list_classifications", "list_codes", "list_commodities",
-    "list_partners", "list_reporters",
+    "list_partners", "list_reporters", "list_trade_data_items",
 ]  # fmt: skip
-"""The tasks: UN Comtrade's operations that the package wraps, and the lists it packages."""
+"""The tasks: UN Comtrade's operations that the package wraps, and the lists it packages; the
+five keyless ``_preview`` tasks and ``list_trade_data_items`` joined in 0.5.0
+(https://github.com/xippios/sdk-comtrade/issues/23, #25, #27)."""
 
 LEFT = [
     "get_bilateral_flows", "get_commodity_series", "get_mirror_flows", "get_top_partners",
@@ -196,7 +203,7 @@ async def test_no_task_fixes_filters_sorts_ranks_or_cuts_for_the_caller() -> Non
     import xippios.comtrade
     from xippios.comtrade import models, params
 
-    assert tasks.__all__ == FOURTEEN
+    assert tasks.__all__ == TWENTY
     gone = {
         xippios.comtrade: LEFT,
         tasks: [*LEFT, *(f"{name}_async" for name in LEFT)],
@@ -210,7 +217,7 @@ async def test_no_task_fixes_filters_sorts_ranks_or_cuts_for_the_caller() -> Non
         assert not {"reporter", "partner"} & set(inspect.signature(task).parameters), task
     async with Client(server) as client:
         served = sorted(tool.name for tool in (await client.list_tools()).tools)
-    assert served == [f"comtrade_{name}" for name in FOURTEEN]
+    assert served == [f"comtrade_{name}" for name in TWENTY]
 
 
 # Switzerland (reporter 757 in Reporters.json) exports to the World in 2023, all products.
@@ -3893,9 +3900,7 @@ def test_public_routes_end_to_end(replay_fixture: ReplayFixture) -> None:
 
 
 NOT_WRAPPED_YET: dict[int, tuple[str, ...]] = {
-    23: ("public/v1/preview", "public/v1/previewTariffline"),
     24: ("data/v1/getTariffline", "data/v1/getDaTariffline"),
-    25: ("public/v1/getMetadata", "public/v1/getDA", "public/v1/getDATariffline"),
     43: ("data/v1/getSUV", "data/v1/getTradeMatrix", "data/v1/getMBS", "public/v1/getMBS"),
     44: (
         "bulk/v1/get",
@@ -3928,7 +3933,8 @@ def _spec_operations() -> list[str]:
 
 def test_the_readme_scope_names_every_operation_once() -> None:
     """The README's ``## Scope`` names each of the 29 operations of UN Comtrade's five API
-    products once, by its path: the eight that the package wraps, and each that it does not
+    products once, by its path: the thirteen that the package wraps, the five keyless ones of
+    the Public product among them, and each that it does not
     wrap yet in a bullet with its public issue. Each documented choice of a wrapped operation
     that a caller cannot make stands in a bullet of its own with its public issue,
     ``format`` of the Help Center, and so does the two Tools tasks'
@@ -3951,12 +3957,14 @@ def test_the_readme_scope_names_every_operation_once() -> None:
             "get_world_share",
             "get_trade_balance",
             "get_bilateral_data",
+            "preview",
+            "preview_tariffline",
         )
-    }
+    } | {api.public.GET_METADATA, api.public.GET_DA, api.public.GET_DA_TARIFFLINE}
     not_wrapped = {operation for names in NOT_WRAPPED_YET.values() for operation in names}
     assert len(operations) == len(set(operations)) == 29
     assert set(operations) == wrapped | not_wrapped
-    assert len(wrapped) == 8
+    assert len(wrapped) == 13
     assert not wrapped & not_wrapped
     spans = re.findall(r"`([^`\n]+)`", scope)
     for operation in operations:
@@ -5025,3 +5033,276 @@ def test_get_data_refuses_a_period_listed_twice_before_any_call(
     within_12 = _refused(respx_mock, period=["2022", "2023", 2023])
     assert within_12 == "period 2023 is listed twice. Nothing was sent. Ask for each period once."
     assert validate_get("C", "A", "HS", period=["2023", "2023"])["period"] == ["2023", "2023"]
+
+
+# Without a key: the two previews (https://github.com/xippios/sdk-comtrade/issues/23), the
+# twins of getMetadata, getDa and getDaTariffline (#25), and the column descriptions (#27).
+
+KEY = "Ocp-Apim-Subscription-Key"
+"""The header that carries the key, which no keyless task sends."""
+
+CH_COFFEE_FROM_BRAZIL_2023: dict[str, Any] = {
+    "type_code": "C",
+    "freq_code": "A",
+    "cl_code": "HS",
+    "reporter_code": "757",
+    "period": "2023",
+    "partner_code": "76",
+    "cmd_code": "090111",
+    "flow_code": "M",
+}
+"""Switzerland's 2023 imports of ``090111`` from Brazil, the query of the recorded tariff lines
+of ``previewTariffline`` and of the keyed ``getTariffline``."""
+
+CH_2023_DATASETS: dict[str, Any] = {
+    "type_code": "C", "freq_code": "A", "cl_code": "HS", "reporter_code": "757",
+    "period": "2023",
+}  # fmt: skip
+"""Switzerland's 2023 datasets, the query of each recorded twin and of its keyed operation."""
+
+
+def _recorded_rows(fixtures_dir: Path, wrapper: str, case: str) -> list[dict[str, Any]]:
+    """The rows of a recorded answer, as upstream sent them."""
+    body = load_fixture(fixtures_dir / wrapper / f"{case}.json").response.body or ""
+    rows: list[dict[str, Any]] = json.loads(body)["data"]
+    return rows
+
+
+def test_get_data_preview_answers_without_the_key(
+    replay_fixture: ReplayFixture, fixtures_dir: Path
+) -> None:
+    """``public/v1/preview`` answers Switzerland's 2023 exports to the World with the total row
+    alone, the row of ``data/v1/get``'s 32 whose customs procedure, mode of transport and second
+    partner are the totals, field for field."""
+    route = replay_fixture("preview", "ch_exports_2023")
+    result = tasks.get_data_preview(**CH_EXPORTS_2023)
+    sent = route.calls.last.request
+    assert sent.url.path == "/public/v1/preview/C/A/HS"
+    assert KEY not in sent.headers
+    assert sent_query(route) == recorded_query(
+        load_fixture(fixtures_dir / "preview" / "ch_exports_2023.json")
+    )
+    assert result.meta.endpoint == "public/v1/preview"
+    assert result.meta.request == CH_EXPORTS_2023
+    assert result.meta.total is None
+    assert result.meta.published_at is None
+    assert result.meta.names["reporter_code"] == {"757": "Switzerland"}
+    [row] = result.data
+    assert isinstance(row, TradeDataRecord)
+    assert (row.customs_code, row.mot_code, row.partner2_code) == ("C00", 0, 0)
+    assert row.primary_value == Decimal("419922543423.509")
+    [total] = [
+        keyed
+        for keyed in _recorded_rows(fixtures_dir, "get", "ch_exports_2023")
+        if (keyed["customsCode"], keyed["motCode"], keyed["partner2Code"]) == ("C00", 0, 0)
+    ]
+    assert _recorded_rows(fixtures_dir, "preview", "ch_exports_2023") == [total]
+
+
+def test_get_tariffline_data_preview_answers_the_tariff_lines_without_the_key(
+    replay_fixture: ReplayFixture, fixtures_dir: Path
+) -> None:
+    """``public/v1/previewTariffline`` answers the 47 tariff lines that the keyed
+    ``data/v1/getTariffline`` answered for the query, in another order, each read into the
+    row model of the 34 fields of ``TradeDataTarifflineRecord``."""
+    route = replay_fixture("preview_tariffline", "ch_coffee_imports_from_brazil_2023")
+    result = tasks.get_tariffline_data_preview(**CH_COFFEE_FROM_BRAZIL_2023)
+    sent = route.calls.last.request
+    assert sent.url.path == "/public/v1/previewTariffline/C/A/HS"
+    assert KEY not in sent.headers
+    assert result.meta.endpoint == "public/v1/previewTariffline"
+    assert result.meta.request == CH_COFFEE_FROM_BRAZIL_2023
+    assert len(TradeDataTarifflineRecord.model_fields) == 34
+    assert len(result.data) == 47
+    assert all(isinstance(row, TradeDataTarifflineRecord) for row in result.data)
+    assert {(row.reporter_code, row.period, row.partner_code) for row in result.data} == {
+        (757, 2023, 76)
+    }
+    assert {row.cmd_code for row in result.data} == {"090111"}
+    assert {row.mot_code for row in result.data} == {1000, 2200, 3100, 3200}
+    assert {(row.partner2_code, row.mos_code) for row in result.data} == {(-1, "-1")}
+    for code in ("partner2_code -1", "mos_code -1"):
+        assert any(code in note for note in result.meta.notes), code
+    assert all(isinstance(row.primary_value, Decimal) for row in result.data)
+    preview = _recorded_rows(
+        fixtures_dir, "preview_tariffline", "ch_coffee_imports_from_brazil_2023"
+    )
+    keyed = _recorded_rows(fixtures_dir, "get_tariffline", "ch_coffee_imports_from_brazil_2023")
+    assert sorted(map(json.dumps, preview)) == sorted(map(json.dumps, keyed))
+
+
+def test_the_twins_answer_what_their_keyed_operations_answer(
+    replay_fixture: ReplayFixture, fixtures_dir: Path
+) -> None:
+    """Each twin honours ``reporterCode`` and ``period``, which its spec does not list: it
+    answers Switzerland's 2023 alone, the rows its keyed operation answered."""
+    for twin, keyed in (
+        ("public_get_metadata", "get_metadata"),
+        ("public_get_da", "get_da"),
+        ("public_get_da_tariffline", "get_da_tariffline"),
+    ):
+        assert _recorded_rows(fixtures_dir, twin, "ch_2023") == _recorded_rows(
+            fixtures_dir, keyed, "ch_2023"
+        )
+    replay_fixture("public_get_metadata", "ch_2023")
+    replay_fixture("get_metadata", "ch_2023")
+    preview = tasks.get_metadata_preview(**CH_2023_DATASETS)
+    assert preview.data == tasks.get_metadata(**CH_2023_DATASETS).data
+    replay_fixture("public_get_da", "ch_2023")
+    replay_fixture("get_da", "ch_2023")
+    availability = tasks.get_data_availability_preview(**CH_2023_DATASETS)
+    assert availability.data == tasks.get_data_availability(**CH_2023_DATASETS).data
+
+
+@pytest.mark.parametrize(
+    ("task", "endpoint", "wrapper"),
+    [
+        ("get_metadata_preview", "public/v1/getMetadata", "public_get_metadata"),
+        ("get_data_availability_preview", "public/v1/getDA", "public_get_da"),
+        ("get_tariffline_availability_preview", "public/v1/getDATariffline",
+         "public_get_da_tariffline"),
+    ],
+)  # fmt: skip
+def test_a_twin_sends_no_key_and_names_its_operation(
+    task: str, endpoint: str, wrapper: str, replay_fixture: ReplayFixture, fixtures_dir: Path
+) -> None:
+    route = replay_fixture(wrapper, "ch_2023")
+    result = getattr(tasks, task)(**CH_2023_DATASETS)
+    sent = route.calls.last.request
+    assert sent.url.path == f"/{endpoint}/C/A/HS"
+    assert KEY not in sent.headers
+    assert sent_query(route) == {"reporterCode": "757", "period": "2023"}
+    assert sent_query(route) == recorded_query(
+        load_fixture(fixtures_dir / wrapper / "ch_2023.json")
+    )
+    assert result.meta.endpoint == endpoint
+    assert result.meta.request == CH_2023_DATASETS
+    assert result.meta.names["reporter_code"] == {"757": "Switzerland"}
+    [dataset] = result.data
+    assert (dataset.reporter_code, dataset.period) == (757, 2023)
+
+
+def test_get_tariffline_availability_preview_reads_the_tariff_line_datasets(
+    replay_fixture: ReplayFixture, fixtures_dir: Path
+) -> None:
+    """One tariff-line dataset of Switzerland's 2023, as the twin and the keyed
+    ``data/v1/getDaTariffline`` both answered it, read by one model."""
+    replay_fixture("public_get_da_tariffline", "ch_2023")
+    [dataset] = tasks.get_tariffline_availability_preview(**CH_2023_DATASETS).data
+    assert isinstance(dataset, DataAvailabilityTariffline)
+    assert dataset.dataset_code == 20757202301202100
+    assert (dataset.classification_code, dataset.reporter_iso) == ("H6", "CHE")
+    assert dataset.total_records == 2_955_451
+    assert dataset.length_cmd_code == 6
+    assert dataset.first_released == datetime(2024, 2, 2, 4, 55, 14, 93333)
+    assert dataset.last_released.tzinfo is None
+    keyed = load_fixture(fixtures_dir / "get_da_tariffline" / "ch_2023.json").response.body
+    assert DataAvailabilityTarifflineResponse.model_validate_json(keyed or "").data == [dataset]
+
+
+PREVIEWS = {
+    "get_data_preview": CH_EXPORTS_2023,
+    "get_tariffline_data_preview": CH_COFFEE_FROM_BRAZIL_2023,
+}
+"""Each preview and the recorded query it is called with."""
+
+
+@pytest.mark.parametrize("task", list(PREVIEWS))
+@pytest.mark.parametrize(
+    ("argument", "value", "fragment"),
+    [
+        ("period", ["2022", "2023"], "period lists 2 periods; UN Comtrade's preview takes one"),
+        ("cmd_code", ["0901", "090111"], "cmd_code lists 2 product codes; UN Comtrade's preview"),
+    ],
+)
+def test_a_preview_refuses_a_second_period_or_product_code_before_the_call(
+    task: str, argument: str, value: list[str], fragment: str, respx_mock: respx.MockRouter
+) -> None:
+    """The Help Center limits a preview to "1 single period and product per call"
+    (``docs/upstream/help/subscriptions.md``), so a second is refused before the call."""
+    with pytest.raises(InvalidRequestError) as info:
+        getattr(tasks, task)(**{**PREVIEWS[task], argument: value})
+    assert str(info.value).startswith(fragment)
+    assert str(info.value).count("Nothing was sent.") == 1
+    assert not respx_mock.calls
+
+
+@pytest.mark.parametrize("task", list(PREVIEWS))
+def test_a_preview_takes_one_period_and_one_product_code_as_a_list(
+    task: str, respx_mock: respx.MockRouter
+) -> None:
+    """One code as a list of one, as every other task takes it.
+
+    NOT RECORDED: an empty answer in the recorded envelope's shape, ``count`` 0 and no row,
+    the request alone being asserted (conventions §10, kind 2).
+    """
+    route = respx_mock.get(url__startswith=BASE_URL).mock(
+        return_value=httpx.Response(
+            200, json={"elapsedTime": "0.01 secs", "count": 0, "data": [], "error": ""}
+        )
+    )
+    query = {**PREVIEWS[task], "period": ["2023"], "cmd_code": [PREVIEWS[task]["cmd_code"]]}
+    assert getattr(tasks, task)(**query).data == []
+    sent = sent_query(route)
+    assert (sent["period"], sent["cmdCode"]) == ("2023", PREVIEWS[task]["cmd_code"])
+
+
+KEYLESS_TASKS = {
+    **PREVIEWS,
+    "get_metadata_preview": CH_2023_DATASETS,
+    "get_data_availability_preview": CH_2023_DATASETS,
+    "get_tariffline_availability_preview": CH_2023_DATASETS,
+}
+"""The five keyless tasks of 0.5.0, each with its recorded query."""
+
+
+@pytest.mark.parametrize("task", list(KEYLESS_TASKS))
+@pytest.mark.parametrize(
+    ("arguments", "fragment"),
+    [
+        ({"reporter_code": "756"}, "756 is not a reporter_code in the packaged Reporters list"),
+        ({"period": "202301"}, "period '202301' is a month, which implies freq_code 'M'"),
+        ({"cl_code": "XX"}, "'XX' is not a cl_code in the packaged clCode list"),
+    ],
+)
+def test_the_keyless_tasks_check_their_arguments_before_the_call(
+    task: str, arguments: dict[str, Any], fragment: str, respx_mock: respx.MockRouter
+) -> None:
+    """A code that its packaged list lacks, and a month with ``freq_code`` ``"A"``, which every
+    operation recorded answered with no row, are refused before the call."""
+    with pytest.raises(InvalidRequestError) as info:
+        getattr(tasks, task)(**{**KEYLESS_TASKS[task], **arguments})
+    assert str(info.value).startswith(fragment)
+    assert not respx_mock.calls
+
+
+def test_list_trade_data_items_returns_the_packaged_table(respx_mock: respx.MockRouter) -> None:
+    """Upstream's description of each column of the trade data and where it occurs, the 50 rows
+    of ``TradeDataItems.json`` as packaged, without a request."""
+    result = tasks.list_trade_data_items()
+    assert not respx_mock.calls, "packaged: no upstream call"
+    assert len(result.data) == 50
+    assert all(isinstance(row, TradeDataItem) for row in result.data)
+    assert result.meta.endpoint == "files/v1/app/reference/TradeDataItems.json"
+    assert result.meta.retrieved_at == PackagedList.load(PACKAGE, "TradeDataItems").fetched
+    assert result.meta.vintage is None
+    assert result.meta.request == {}
+    [primary] = [row for row in result.data if row.data_item == "primaryValue"]
+    assert primary.description == "Primary trade values (taken from CIF or FOB values)"
+    assert primary.is_in_data_api_commodity
+    assert primary.is_in_bulk_file_tariffline
+
+
+@pytest.mark.anyio
+async def test_the_keyless_tools_end_to_end(replay_fixture: ReplayFixture) -> None:
+    replay_fixture("preview", "ch_exports_2023")
+    replay_fixture("public_get_da_tariffline", "ch_2023")
+    preview = await mcp_call(server, "comtrade_get_data_preview", CH_EXPORTS_2023)
+    [row] = preview["data"]
+    assert (row["reporter_code"], row["customs_code"]) == (757, "C00")
+    datasets = await mcp_call(
+        server, "comtrade_get_tariffline_availability_preview", CH_2023_DATASETS
+    )
+    assert datasets["data"][0]["length_cmd_code"] == 6
+    items = await mcp_call(server, "comtrade_list_trade_data_items", {})
+    assert len(items["data"]) == 50
