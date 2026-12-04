@@ -4853,3 +4853,160 @@ def test_a_series_whose_calls_count_0_sends_no_data_request(
 def sent_query_all(route: respx.Route) -> list[dict[str, str]]:
     """The query of each request that ``route`` received, in order, credentials redacted."""
     return [dict(httpx.URL(url).params.multi_items()) for url in sent_urls(route)]
+
+
+FOURTEEN_YEARS = [str(year) for year in range(2010, 2024)]
+"""Fourteen years, two calls of ``get_data``: 2010 to 2021, then 2022 and 2023."""
+
+CH_EXPORTS_14_YEARS: dict[str, Any] = {
+    **CH_EXPORTS_2023,
+    "period": FOURTEEN_YEARS,
+    "breakdown_mode": "classic",
+}
+"""Switzerland's exports to the World over 14 years, the total row alone, as recorded."""
+
+SERIES_COUNTS = ("count_ch_exports_2010_to_2021_classic", "count_ch_exports_2022_to_2023_classic")
+SERIES_DATA = ("ch_exports_2010_to_2021_classic", "ch_exports_2022_to_2023_classic")
+COUNT_BY_PERIOD = [*COUNT_ONLY, "period"]
+BY_PERIOD = ["period"]
+
+
+def _recorded_url(case: str) -> str:
+    """The URL that the recording ``get/<case>.json`` was answered at."""
+    return load_fixture(GET / f"{case}.json").request.url
+
+
+def test_fourteen_years_are_counted_in_two_calls_then_fetched_in_order(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """Both calls are counted before either is fetched, each request as recorded, and the
+    rows come call after call, one total row a year; ``meta.total`` is ``None``, since no
+    count of UN Comtrade's counts the whole list (conventions §4), and no note names a period,
+    since every year holds a row (https://github.com/xippios/sdk-comtrade/issues/36)."""
+    routes = {
+        **{
+            case: replay_fixture("get", case, match_params=COUNT_BY_PERIOD)
+            for case in SERIES_COUNTS
+        },
+        **{case: replay_fixture("get", case, match_params=BY_PERIOD) for case in SERIES_DATA},
+    }
+    before = datetime.now(UTC)
+    result = tasks.get_data(**CH_EXPORTS_14_YEARS)
+    after = datetime.now(UTC)
+    assert [row.period for row in result.data] == FOURTEEN_YEARS
+    totals = {
+        (row.reporter_code, row.partner_code, row.customs_code, row.mot_code) for row in result.data
+    }
+    assert totals == {(757, 0, "C00", 0)}
+    assert all(isinstance(row.primary_value, Decimal) for row in result.data)
+    assert result.meta.total is None
+    assert result.meta.notes == []
+    assert result.meta.request == CH_EXPORTS_14_YEARS
+    assert_time_between(result.meta.retrieved_at, before, after)
+    first, second = ",".join(FOURTEEN_YEARS[:12]), "2022,2023"
+    queries = [call.request.url.params for call in respx_mock.calls]
+    order = [(query.get("countOnly"), query["period"]) for query in queries]
+    assert order == [("true", first), ("true", second), (None, first), (None, second)]
+    for case, route in routes.items():
+        assert route.call_count == 1, case
+        assert sent_query(route) == recorded_query(load_fixture(GET / f"{case}.json")), case
+
+
+@pytest.mark.parametrize("failing", ["count", "data"])
+def test_a_failure_of_the_second_call_names_the_periods_answered_before_it(
+    failing: str, replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """The second call's count, or its data, answers HTTP 500 to each of the client's four
+    attempts: the caller receives core's ``UpstreamError`` with the status, naming the call it
+    stopped at and the call answered before it, and no row; nothing is sent after it.
+
+    NOT RECORDED for these periods: ``count_cl_code_h6.json``, an HTTP 500 of
+    ``data/v1/get``, served for the second call's count or data request, an outage that
+    the operation answers alike whatever its query (conventions §10, kind 3). The other
+    answers are the recordings of 14 years.
+    """
+    replay_fixture("get", SERIES_COUNTS[0], match_params=COUNT_BY_PERIOD)
+    if failing == "count":
+        stopped = SERIES_COUNTS[1]
+        match = COUNT_BY_PERIOD
+    else:
+        replay_fixture("get", SERIES_COUNTS[1], match_params=COUNT_BY_PERIOD)
+        replay_fixture("get", SERIES_DATA[0], match_params=BY_PERIOD)
+        stopped, match = SERIES_DATA[1], BY_PERIOD
+    failed = replay_fixture(
+        "get", "count_cl_code_h6", match_params=match, url=_recorded_url(stopped)
+    )
+    with pytest.raises(UpstreamError) as info:
+        tasks.get_data(**CH_EXPORTS_14_YEARS)
+    assert info.value.status == 500
+    assert str(info.value).endswith(
+        "The series stopped at 2022 to 2023 after 1 period answered, 2010 to 2021, and returns "
+        "nothing."
+    )
+    assert failed.call_count == 4, "the client's attempts"
+    assert len(respx_mock.calls) == {"count": 5, "data": 7}[failing]
+    assert respx_mock.calls.last.request.url.params["period"] == "2022,2023"
+
+
+def test_a_total_above_100000_over_the_calls_is_refused_before_any_data_request(
+    respx_mock: respx.MockRouter,
+) -> None:
+    """Each call counts under 100,000 and both together above it: ``QueryTooLarge`` names
+    each call's count after the counts, before any data request, since ``get_data`` returns
+    at most 100,000 records over its calls, as one call does.
+
+    NOT RECORDED: the recorded counts of the two calls of 14 years, 12 and 2, changed in
+    memory to 99,999 and 2 (conventions §10, kind 4).
+    """
+    for case, count in zip(SERIES_COUNTS, (99_999, 2), strict=True):
+        recorded = load_fixture(GET / f"{case}.json")
+        body = json.loads(response_from_fixture(recorded).content)
+        body["count"] = count
+        period = httpx.URL(recorded.request.url).params["period"]
+        respx_mock.get(
+            f"{BASE_URL}/data/v1/get/C/A/HS", params={"countOnly": "true", "period": period}
+        ).mock(return_value=httpx.Response(200, json=body))
+    with pytest.raises(QueryTooLarge) as info:
+        tasks.get_data(**CH_EXPORTS_14_YEARS)
+    assert str(info.value) == (
+        "query would return 100,001 records; upstream serves at most 100,000 per call. The "
+        "counts of the 2 calls were sent, 2010 to 2021 counting 99,999, 2022 to 2023 counting "
+        "2, and no data fetched. get_data returns at most 100,000 records over all its calls, "
+        "as one call does: ask for fewer periods, then narrow by reporter or raise the "
+        "aggregation level (for example cmd_code 'AG2' instead of 'AG6'), and check each part "
+        "with count_data (over MCP, the tool comtrade_count_data)."
+    )
+    assert len(respx_mock.calls) == 2
+    assert all(call.request.url.params.get("countOnly") == "true" for call in respx_mock.calls)
+
+
+def test_the_periods_without_a_row_are_named_in_a_note(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """1900 to 1911 count 0 as one call, which is not fetched, and 2022 and 2023 answer a row
+    each: the note names the 12 periods without a row, and ``meta.total`` stays ``None``.
+
+    NOT RECORDED at these periods: ``count_zero_ch_1900.json``, Switzerland's count of 0 for
+    1900, answers the count of 1900 to 1911; UN Comtrade answers alike for every year before
+    1962, since it covers annual trade from 1962
+    (``docs/upstream/help/read-me-first-disclaimer.md``) (conventions §10, kind 3). The count
+    and the data of 2022 and 2023 are the recordings of 14 years.
+    """
+    early = [str(year) for year in range(1900, 1912)]
+    years = [*early, "2022", "2023"]
+    zero = replay_fixture(
+        "get",
+        "count_zero_ch_1900",
+        match_params=COUNT_BY_PERIOD,
+        url=f"{BASE_URL}/data/v1/get/C/A/HS?period={','.join(early)}&countOnly=true",
+    )
+    counted = replay_fixture("get", SERIES_COUNTS[1], match_params=COUNT_BY_PERIOD)
+    fetched = replay_fixture("get", SERIES_DATA[1], match_params=BY_PERIOD)
+    result = tasks.get_data(**{**CH_EXPORTS_14_YEARS, "period": years})
+    assert [row.period for row in result.data] == ["2022", "2023"]
+    assert result.meta.total is None
+    assert result.meta.notes == [
+        f"UN Comtrade answered no row for 12 of the 14 periods: {', '.join(early)}."
+    ]
+    assert (zero.call_count, counted.call_count, fetched.call_count) == (1, 1, 1)
+    assert len(respx_mock.calls) == 3
