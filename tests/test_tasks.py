@@ -4071,19 +4071,12 @@ def test_a_period_that_upstream_does_not_answer_with_its_frequency_is_refused(
     period: object,
     refusal: str,
     respx_mock: respx.MockRouter,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Each of the seven tasks refuses before the call a pair that UN Comtrade does not answer
     with data, naming the frequency the period implies
-    (https://github.com/xippios/sdk-comtrade/issues/31). The pairs are those the recordings
-    show for a validator's operations, ``params.UNANSWERED_FREQUENCIES``; the test sets both
-    for each validator."""
-    pairs = frozenset({("A", "M"), ("M", "A")})
-    validators = [
-        "validate_get", "validate_datasets", "validate_trade_balance", "validate_bilateral_data",
-        "validate_world_share",
-    ]  # fmt: skip
-    monkeypatch.setattr(params, "UNANSWERED_FREQUENCIES", dict.fromkeys(validators, pairs))
+    (https://github.com/xippios/sdk-comtrade/issues/31). The pairs are those that every
+    operation behind them answered with no row, ``params.UNANSWERED_FREQUENCIES``."""
+    assert frozenset({("A", "M"), ("M", "A")}) == params.UNANSWERED_FREQUENCIES
     arguments = {**SEVEN_TASKS[task], "freq_code": freq_code, "period": period}
     with pytest.raises(InvalidRequestError) as info:
         getattr(tasks, task)(**arguments)
@@ -4186,7 +4179,7 @@ async def test_data_v1_get_answers_no_row_to_a_month_with_a_or_a_year_with_m(
         answer = await api.get("C", freq_code, "HS", **{**classic, "period": period})
         assert (answer.payload.count, answer.payload.data) == (0, [])
         assert sent_query(route) == recorded_query(load_fixture(GET / f"{case}.json"))
-    assert params.UNANSWERED_FREQUENCIES["validate_get"] == frozenset({("A", "M"), ("M", "A")})
+    assert frozenset({("A", "M"), ("M", "A")}) == params.UNANSWERED_FREQUENCIES
     with pytest.raises(InvalidRequestError, match="implies freq_code 'M', not 'A'"):
         validate_get("C", "A", "HS", period="202301")
 
@@ -4512,8 +4505,7 @@ async def test_get_world_share_refuses_a_month_with_a_and_a_year_with_m(
         assert (answer.payload.count, answer.payload.data) == (0, [])
         assert route.calls.last.request.url.path.endswith(f"/C/{freq_code}")
     sent = len(respx_mock.calls)
-    pairs = frozenset({("A", "M"), ("M", "A")})
-    assert params.UNANSWERED_FREQUENCIES["validate_world_share"] == pairs
+    assert frozenset({("A", "M"), ("M", "A")}) == params.UNANSWERED_FREQUENCIES
     with pytest.raises(InvalidRequestError, match="implies freq_code 'M', not 'A'"):
         await tasks.get_world_share_async("C", "A", reporter_code="757", period="202301")
     with pytest.raises(InvalidRequestError, match="implies freq_code 'A', not 'M'"):
@@ -4522,6 +4514,61 @@ async def test_get_world_share_refuses_a_month_with_a_and_a_year_with_m(
     assert (
         'A month with ``freq_code`` ``"A"`` or a year with ``"M"`` is refused before the call'
         in _args(tasks.get_world_share)
+    )
+
+
+MISMATCHES: dict[str, tuple[str, str, dict[str, Any]]] = {
+    "get_data_availability": ("get_da", "ch", {"cl_code": "HS", "reporter_code": "757"}),
+    "get_metadata": ("get_metadata", "ch", {"cl_code": "HS", "reporter_code": "757"}),
+    "get_trade_balance": (
+        "get_trade_balance",
+        "ch_world",
+        {"cl_code": "HS", "reporter_code": "757", "partner_code": "0", "cmd_code": "TOTAL",
+         "breakdown_mode": "classic"},
+    ),
+    "get_bilateral_data": (
+        "get_bilateral_data",
+        "ch_us_exports",
+        {"cl_code": "HS", "reporter_code": "757", "partner_code": "842", "cmd_code": "TOTAL",
+         "flow_code": "X"},
+    ),
+}  # fmt: skip
+"""The four tasks behind ``getDa``, ``getMetadata`` and the Tools: each task's wrapper, the
+prefix of its two recordings of a month with ``A`` and a year with ``M``, and the rest of
+their query, Switzerland's."""
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("task", list(MISMATCHES))
+async def test_every_operation_answers_no_row_to_a_month_with_a_or_a_year_with_m(
+    task: str, replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """``getDa``, ``getMetadata``, ``getTradeBalance`` and ``getBilateralData`` answer a month
+    with ``A`` and a year with ``M`` with HTTP 200 and no row for Switzerland, where ``A``
+    with the year answers its rows, so each task refuses both before the call and its
+    docstring says so (https://github.com/xippios/sdk-comtrade/issues/31)."""
+    wrapper, prefix, query = MISMATCHES[task]
+    for freq_code, period, pair in [
+        ("A", "202301", "a_period_202301"),
+        ("M", "2023", "m_period_2023"),
+    ]:
+        case = f"{prefix}_freq_code_{pair}"
+        route = replay_fixture(wrapper, case)
+        answer = await getattr(api, wrapper)("C", freq_code, **query, period=period)
+        assert (answer.payload.count, answer.payload.data) == (0, []), case
+        assert sent_query(route) == recorded_query(
+            load_fixture(FIXTURES / wrapper / f"{case}.json")
+        )
+    sent = len(respx_mock.calls)
+    for freq_code, period, implied in [("A", "202301", "M"), ("M", "2023", "A")]:
+        arguments = {**SEVEN_TASKS[task], "freq_code": freq_code, "period": period}
+        refusal = f"implies freq_code '{implied}', not '{freq_code}'"
+        with pytest.raises(InvalidRequestError, match=refusal):
+            await getattr(tasks, f"{task}_async")(**arguments)
+    assert len(respx_mock.calls) == sent
+    assert (
+        'A month with ``freq_code`` ``"A"`` or a year with ``"M"`` is refused before the call'
+        in _args(getattr(tasks, task))
     )
 
 
