@@ -4534,3 +4534,32 @@ def test_every_reporter_and_period_is_answered_uncut() -> None:
     assert params.WORLD_SHARE_CUT is None
     assert validate_world_share("C", "A") == {"type_code": "C", "freq_code": "A"}
     assert "every reporter and every period, 12,575 rows" in _args(tasks.get_world_share)
+
+
+# The findings of the review of the third turn's head
+# (https://github.com/xippios/sdk-comtrade/pull/95).
+
+
+def test_list_classifications_names_the_hs_editions_that_get_data_refuses() -> None:
+    """The ``cmd:<clCode>`` categories name every classification, while ``count_data`` and
+    ``get_data`` refuse the HS editions and take ``HS`` (https://github.com/xippios/sdk-comtrade/issues/29)."""
+    words = _args(tasks.list_classifications)
+    assert '``get_data`` and ``list_commodities`` take (``"cmd:H6"`` is ``"H6"``' not in words
+    assert (
+        '``count_data`` and ``get_data`` refuse the HS editions, ``"H0"`` to ``"H6"``, and '
+        'take ``"HS"``'
+    ) in words
+
+
+def test_a_malformed_world_share_period_is_refused_without_offering_recent(
+    respx_mock: respx.MockRouter,
+) -> None:
+    """``recent`` is refused, so the refusal of a malformed period names years and months
+    alone (https://github.com/xippios/sdk-comtrade/issues/28)."""
+    with pytest.raises(InvalidRequestError) as info:
+        tasks.get_world_share("C", "A", reporter_code="757", period="2023x")
+    assert not respx_mock.calls
+    assert str(info.value) == (
+        "period '2023x' is neither a year (YYYY, e.g. '2023') nor a month (YYYYMM, e.g. "
+        "'202305'). Nothing was sent."
+    )
