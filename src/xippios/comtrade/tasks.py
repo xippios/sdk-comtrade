@@ -1072,7 +1072,8 @@ async def list_classifications_async(*, category: str | None = None) -> Result[l
     ``"cmd:HS"``), the ``variable`` it lists (``"Product [HS 2022]"``), upstream's
     ``description`` and where the file is served, ``fileuri``. A category
     ``cmd:<clCode>`` is a product classification, 19 of them: the ``cl_code`` that
-    ``get_data`` and ``list_commodities`` take (``"cmd:H6"`` is ``"H6"``, HS 2022).
+    ``list_commodities`` takes (``"cmd:H6"`` is ``"H6"``, HS 2022); ``count_data`` and
+    ``get_data`` refuse the HS editions, ``"H0"`` to ``"H6"``, and take ``"HS"``.
 
     Args:
         category: Keep the row of this category, as upstream writes it, e.g.

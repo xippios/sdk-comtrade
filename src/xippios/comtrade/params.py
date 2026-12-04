@@ -495,18 +495,15 @@ def _check_areas(argument: str, value: Codes | None, kind: str) -> None:
     )
 
 
-def _check_period(
-    value: Codes | None, *, max_periods: int | None = MAX_PERIODS, keyword: str | None = None
-) -> None:
-    if value is None or (keyword is not None and value == keyword):
+def _check_period(value: Codes | None, *, max_periods: int | None = MAX_PERIODS) -> None:
+    if value is None:
         return
-    alone = f", nor {keyword!r} alone" if keyword else ""
     members = _members("period", value)
     for member in members:
         if isinstance(member, bool) or not _PERIOD.fullmatch(str(member)):
             raise _refused(
                 f"period {member!r} is neither a year (YYYY, e.g. '2023') nor a month "
-                f"(YYYYMM, e.g. '202305'){alone}"
+                "(YYYYMM, e.g. '202305')"
             )
     if max_periods is not None and len(members) > max_periods:
         raise _refused(
@@ -515,9 +512,7 @@ def _check_period(
         )
 
 
-def _check_frequency(
-    validator: str, freq_code: str, period: Codes | None, *, keyword: str | None = None
-) -> None:
+def _check_frequency(validator: str, freq_code: str, period: Codes | None) -> None:
     """Refuse the first period whose implied frequency ``freq_code`` is not answered with.
 
     A month implies ``M`` and a year ``A``; ``UNANSWERED_FREQUENCIES`` holds, for each
@@ -525,7 +520,7 @@ def _check_frequency(
     each period's shape before.
     """
     pairs = UNANSWERED_FREQUENCIES.get(validator, frozenset())
-    if period is None or not pairs or (keyword is not None and period == keyword):
+    if period is None or not pairs:
         return
     for member in _members("period", period):
         implied = "M" if len(str(member)) == 6 else "A"
@@ -984,8 +979,9 @@ RECENT = "recent"
 
 Its pattern, ``^((\\d{4}|\\d{6})(,(\\d{4}|\\d{6}))*$|recent\\b)``, ends the word with
 ``\\b`` and no ``$``, so it would pass ``recent,2023``; the description reads
-"comma-separated, or 'recent'", and the package takes the word alone, as the description
-writes it.
+"comma-separated, or 'recent'". The package refuses the word before the call, since upstream
+answered it with HTTP 500 on every try (``UNANSWERED_PERIODS``), and a period in a list is a
+year or a month.
 """
 
 
@@ -1000,8 +996,9 @@ def validate_world_share(
 
     ``type_code`` and ``freq_code`` against the packaged lists; ``reporter_code`` against
     ``Reporters.json``, each code of a list; ``period`` by shape, each a year or a month
-    as ``validate_get`` checks them, any number of them (the spec states no limit), or
-    ``RECENT`` alone. Values are never rewritten, and the first problem ends the checks.
+    as ``validate_get`` checks them, any number of them (the spec states no limit), never
+    ``RECENT``, which ``UNANSWERED_PERIODS`` refuses. Values are never rewritten, and the
+    first problem ends the checks.
 
     Returns:
         The arguments that are set, under the task's parameter names, in signature order.
@@ -1026,8 +1023,8 @@ def validate_world_share(
             f"period {period!r} is answered with HTTP 500 by UN Comtrade's public/v1/getWorldShare",
             "Name the periods, e.g. '2023', or leave period out for every period.",
         )
-    _check_period(period, max_periods=None, keyword=RECENT)
-    _check_frequency("validate_world_share", freq_code, period, keyword=RECENT)
+    _check_period(period, max_periods=None)
+    _check_frequency("validate_world_share", freq_code, period)
     return _set(
         type_code=type_code, freq_code=freq_code, reporter_code=reporter_code, period=period
     )
