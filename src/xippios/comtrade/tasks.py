@@ -10,7 +10,7 @@ the spec's server where no article names it (``public/v1/getWorldShare``), or th
 reference file a list comes from (``files/v1/app/reference/Reporters.json``), and
 ``meta.request`` the task's own arguments that were set, so ``get_data(**meta.request)``
 repeats the call. ``meta.retrieved_at`` is the client's time of the answer, a wrapper's
-``Answer.retrieved_at``, and the older of its two reads for ``get_data`` (conventions §4).
+``Answer.retrieved_at``, and the oldest of its reads for ``get_data`` (conventions §4).
 
 ``meta.published_at`` stays ``None`` on every task. Data rows carry no publication date,
 and where upstream does publish release dates it publishes one per reporter and period
@@ -21,8 +21,21 @@ The lists packaged with this version (``list_reporters``, ``list_partners``,
 ``list_codes``, ``list_classifications``) carry the time the package fetched them as
 ``meta.retrieved_at``, and ``meta.vintage`` stays ``None``: upstream gives the files no
 release identifier (sdk-core ADR-0041, decision 1).
+
+``get_data`` takes up to ``SERIES.value`` periods, core's ``Ceiling`` of ``errors.py``, and
+sends more than ``MAX_PERIODS`` in calls of ``MAX_PERIODS``, counting every call before it
+fetches any and fetching them through core's ``fetch_periods`` (sdk-core ADR-0054): 120 periods
+in Python and over HTTP, and on the MCP server ``MCP_SERIES_PERIODS`` (24), which its
+``--split-periods`` sets from 1 to 120 through the ceiling's two hooks below
+(``mcp_add_options``, ``mcp_apply_options``). The entry point ``xippios-comtrade-mcp`` sets
+the MCP ceiling, since core's ``main`` applies the option, and so does a host that serves
+``xippios.comtrade.mcp.build()`` and applies its hooks with the tool set's
+``option_defaults()``; a host that serves ``xippios.comtrade.mcp.server`` without them keeps
+120. The ceiling is process-wide: a Python or HTTP call made in the MCP server's process meets
+the MCP ceiling too.
 """
 
+import dataclasses
 import re
 from collections.abc import Mapping
 from datetime import datetime
@@ -31,10 +44,12 @@ from typing import Any
 from xippios.core import (
     PackagedCodes,
     PackagedList,
+    QueryTooLarge,
     Result,
     ResultCap,
     ResultMeta,
     fetch_counted,
+    fetch_periods,
     matches,
     names_codes,
     sync,
@@ -58,7 +73,7 @@ from xippios.comtrade.codes import (
     PARTNERS,
     REPORTERS,
 )
-from xippios.comtrade.errors import NARROW, RECORD_LIMIT
+from xippios.comtrade.errors import NARROW, RECORD_LIMIT, SERIES, over_mcp
 from xippios.comtrade.models import (
     BilateralData,
     CodeValue,
@@ -79,6 +94,7 @@ from xippios.comtrade.params import (
     PACKAGED_LISTS,
     Codes,
     TextCodes,
+    calls_of,
     check_cmd_codes,
     file_cmd_codes,
     joined,
@@ -144,6 +160,14 @@ MCP_CAPS: Mapping[str, ResultCap] = {
     ),
 }
 
+mcp_add_options = SERIES.add_options
+"""Add ``--split-periods PERIODS`` to the MCP server's command line, a hook of core's ``main``."""
+
+mcp_apply_options = SERIES.apply_options
+"""Set ``get_data``'s ceiling from ``--split-periods``, a hook of core's ``main`` under its
+signature, ``mcp_apply_options(namespace) -> None``; a value outside 1 to 120 raises
+``InvalidRequestError``, which ``main`` turns into exit status 2."""
+
 REFERENCE = "files/v1/app/reference"
 """Where upstream serves the reference files; ``meta.endpoint`` of the list tasks."""
 
@@ -186,6 +210,88 @@ COUNTED_NONE = "UN Comtrade counted no record for the query, so no data request 
 https://github.com/xippios/sdk-comtrade/issues/32; the empty list and its note answer no
 data (https://github.com/xippios/sdk-usda-esr/issues/88).
 """
+
+
+@dataclasses.dataclass(frozen=True)
+class _Call:
+    """The periods of one call of ``get_data`` past ``MAX_PERIODS`` periods, in the caller's form.
+
+    Core's ``fetch_periods`` names the call that failed, and the calls answered before it, by
+    their ``str``: the first period and the last, ``2010 to 2021``, or a call's one period.
+    """
+
+    periods: tuple[str | int, ...]
+
+    def __str__(self) -> str:
+        first, last = self.periods[0], self.periods[-1]
+        return str(first) if len(self.periods) == 1 else f"{first} to {last}"
+
+
+def _without_rows(missing: list[str], asked: int) -> str:
+    """``get_data``'s note past ``MAX_PERIODS`` periods: those that no row of the answer holds."""
+    listed = ", ".join(missing)
+    return f"UN Comtrade answered no row for {len(missing)} of the {asked} periods: {listed}."
+
+
+def _counts_sent(counts: list[tuple[_Call, int]]) -> str:
+    """What closes ``QueryTooLarge`` past ``MAX_PERIODS`` periods: the counts sent, each named.
+
+    Its first sentence says what was sent, as a refusal after a request of the call does
+    (conventions §5; sdk-core ADR-0054, amendment 2026-11-22), the rest what narrows the query.
+    """
+    named = ", ".join(f"{call} counting {number:,}" for call, number in counts)
+    return (
+        f"The counts of the {len(counts)} calls were sent, {named}, and no data fetched. "
+        f"get_data returns at most {RECORD_LIMIT:,} records over all its calls, as one call "
+        "does: ask for fewer periods, then narrow by reporter or raise the aggregation level "
+        "(for example cmd_code 'AG2' instead of 'AG6'), and check each part with count_data "
+        f"{over_mcp('count_data')}."
+    )
+
+
+async def _series(
+    request: dict[str, Any], sent: dict[str, Any], calls: list[list[str | int]]
+) -> Result[list[TradeDataRecord]]:
+    """``get_data`` past ``MAX_PERIODS`` periods: every call counted, then each fetched in order.
+
+    Both passes go through core's ``fetch_periods`` over the calls, each of ``sent`` with its
+    periods: every call is counted before the first is fetched, so a total above
+    ``RECORD_LIMIT`` raises ``QueryTooLarge`` naming each call's count before any data is
+    fetched, and a call that counts 0 is not fetched. A request after the first that fails
+    raises its error, its message naming the calls answered before it by their periods, and
+    returns nothing (sdk-core ADR-0054, decision 6). The rows come call after call, each
+    call's in upstream's order. The counts are not summed into ``meta.total``, which stays
+    ``None`` (conventions §4), a note names the periods that no row holds, and
+    ``meta.retrieved_at`` is the oldest answer's time.
+    """
+    reads: list[datetime] = []
+
+    def query(call: _Call) -> dict[str, Any]:
+        return {**sent, "period": ",".join(str(period) for period in call.periods)}
+
+    async def count(call: _Call) -> int:
+        answer = await api.get_count_only(**query(call))
+        reads.append(answer.retrieved_at)
+        return answer.payload.count
+
+    async def fetch(call: _Call) -> list[TradeDataRecord]:
+        answer = await api.get(**query(call))
+        reads.append(answer.retrieved_at)
+        return answer.payload.data
+
+    counts = await fetch_periods([_Call(tuple(call)) for call in calls], count)
+    total = sum(number for _, number in counts)
+    if total > RECORD_LIMIT:
+        raise QueryTooLarge(total, limit=RECORD_LIMIT, narrow=_counts_sent(counts), source=SOURCE)
+    fetched = await fetch_periods([call for call, number in counts if number], fetch)
+    rows = [row for _, answered in fetched for row in answered]
+    notes = [COUNTED_NONE] if total == 0 else []
+    held = {row.period for row in rows}
+    asked = [str(period) for call in calls for period in call]
+    missing = [period for period in asked if period not in held]
+    if total and missing:
+        notes.append(_without_rows(missing, len(asked)))
+    return Result(data=rows, meta=_meta(request, min(reads), notes=notes))
 
 
 def _sample(total: int, max_records: int, rows: int) -> str:
@@ -384,16 +490,17 @@ async def get_data_async(
 ) -> Result[list[TradeDataRecord]]:
     """Fetch UN Comtrade final trade data for one query, up to 100,000 records.
 
-    One call sends at most 3 requests, 12 attempts with retries: the classification file of
-    a product code, without the key and once per process, then the keyed count, as
-    ``count_data``, and the keyed data. A count of 0 returns an empty list and a note
-    without the data request, and a count above 100,000 raises ``QueryTooLarge`` with the
-    count before any data is fetched, since upstream would cut the answer at 100,000 rows
-    without saying so, unless ``max_records`` asks for a sample. ``meta.total`` is the
-    count. Each row carries every field of upstream's ``TradeDataRecord`` under its
-    snake_case name. Arguments are checked before any keyed call, and the first problem is
-    refused: an unknown reporter, partner, customs or transport code raises
-    ``UnknownCode``, naming the packaged list and the closest code.
+    Up to 12 periods, one call sends at most 3 requests, 12 attempts with retries: the
+    classification file of a product code, without the key and once per process, then the
+    keyed count, as ``count_data``, and the keyed data. Up to 120 periods, 24 over MCP, go in
+    calls of 12, all counted before any is fetched: at most 21 requests, 84 attempts, and 5,
+    20 for 24. A count of 0 returns an empty list and a note without the data request, and a
+    count above 100,000, of the query or its calls together, raises ``QueryTooLarge`` before
+    any data is fetched, since upstream would cut the rows past 100,000 unsaid, unless
+    ``max_records`` asks for a sample. ``meta.total`` is the count, ``None`` past 12 periods.
+    Rows carry every field of upstream's ``TradeDataRecord`` in snake_case. Arguments are
+    checked before any keyed call; an unknown reporter, partner, customs or transport code
+    raises ``UnknownCode``.
 
     Args:
         type_code: ``"C"`` goods or ``"S"`` services.
@@ -411,9 +518,19 @@ async def get_data_async(
             ``[757, 842]``, as ``list_reporters`` lists them. Some differ from ISO numeric
             codes: Switzerland is 757, not 756. Omit for every reporter.
         period: Years ``"2023"`` (annual) or months ``"202305"`` (monthly), one or a list
-            of at most 12, e.g. ``["2021", "2022", "2023"]``. A month with ``freq_code``
-            ``"A"`` or a year with ``"M"`` is refused before the call, since upstream
-            answers either with no row.
+            of at most 120, e.g. ``["2021", "2022", "2023"]``; the MCP server takes 24
+            unless its ``--split-periods`` sets another, from 1 to 120. More than 12 go in
+            calls of 12, in the order given, each counted before any is fetched, so a total
+            above 100,000 raises ``QueryTooLarge`` naming each call's count before any data
+            is fetched, and a call that counts 0 is not fetched. The rows come call after
+            call, each call's in upstream's order. A call after the first that fails raises
+            its error naming the periods answered before it, and nothing is returned.
+            ``meta.notes`` names the periods that no row holds: a period that UN Comtrade has
+            not released answers no row, as a period without trade does. A period listed
+            twice, ``"2023"`` and ``2023`` among them, is refused before the call, since past
+            12 periods its calls would return its rows twice. A month with ``freq_code``
+            ``"A"`` or a year with ``"M"`` is refused before the call, since upstream answers
+            either with no row.
         partner_code: Partner areas, one or a list, as ``list_partners`` lists them:
             ``"0"`` World (the total over all partners), ``"276"`` Germany. Omit for every
             partner, one row each.
@@ -453,7 +570,9 @@ async def get_data_async(
             ``reporterCode``, ``customsCode``, ``motCode``; e.g. ``"cmdCode"`` sums the
             products of ``"AG2"`` into one row per remaining breakdown. The aggregated
             parameters come back as ``-2`` (``cmd_code`` ``"-2"``, ``partner_code`` -2)
-            with ``classification_code`` ``"GG"``; the count matches the rows.
+            with ``classification_code`` ``"GG"``; the count matches the rows. ``"period"``
+            is refused before the call with more than 12 periods, which upstream would sum
+            within each call of 12 apart.
         breakdown_mode: ``"plus"``, upstream's default (omitting it gives the same rows):
             every customs procedure, mode of transport and second partner;
             ``"classic"``: only the total row (``partner2_code`` 0, ``customs_code``
@@ -468,7 +587,8 @@ async def get_data_async(
         max_records: At most this many rows, 1 to 100,000, upstream's ``maxRecords``. The
             count still comes first and gives ``meta.total``; a count above
             ``max_records`` is no refusal, and a note says that the rows are a sample,
-            not the whole query.
+            not the whole query. Refused before the call with more than 12 periods, since
+            it would cap each call of 12 apart.
     """
     request = validate_get(
         type_code,
@@ -487,9 +607,13 @@ async def get_data_async(
         breakdown_mode=breakdown_mode,
         include_desc=include_desc,
         max_records=max_records,
+        series=True,
     )
     await _check_cmd_codes(cl_code, cmd_code, every=True)
     sent = joined(request)
+    calls = calls_of(period)
+    if len(calls) > 1:
+        return await _series(request, sent, calls)
     counted = {name: value for name, value in sent.items() if name != "max_records"}
     reads: list[datetime] = []
 

@@ -2,12 +2,15 @@
 
 A query over upstream's per-call record limit is refused with core's
 ``xippios.core.QueryTooLarge`` (sdk-core ADR-0053), which ``get_data``'s count first,
-core's ``fetch_counted``, raises with the count, the limit and ``NARROW``.
+core's ``fetch_counted``, raises with the count, the limit and ``NARROW``. ``SERIES`` is the
+ceiling of ``get_data``'s periods, which it sends in calls of ``MAX_PERIODS``.
 """
+
+from xippios.core import Ceiling
 
 from xippios.comtrade._client import SOURCE
 
-__all__ = ["MAX_PERIODS", "NARROW", "RECORD_LIMIT", "over_mcp"]
+__all__ = ["MAX_PERIODS", "MCP_SERIES_PERIODS", "NARROW", "RECORD_LIMIT", "SERIES", "over_mcp"]
 
 
 def over_mcp(task: str) -> str:
@@ -50,4 +53,36 @@ NARROW = (
 
 Its first sentence says what was sent, as a refusal after a request of the call does
 (conventions §5; sdk-core ADR-0054, amendment 2026-11-22), the rest what narrows the query.
+"""
+
+
+MCP_SERIES_PERIODS = 24
+"""The periods of one ``get_data`` call that the entry point ``xippios-comtrade-mcp`` starts with.
+
+Two calls of ``MAX_PERIODS``, a monthly series of two years as conventions §4 gives the MCP
+server's ceiling, which one tool call fetches in at most 5 requests: the classification file
+of a product code, without the key, and a keyed count and a keyed data request for each call.
+``--split-periods`` sets another, from 1 to ``SERIES.most``.
+"""
+
+SERIES = Ceiling(
+    120,
+    unit="periods",
+    mcp=MCP_SERIES_PERIODS,
+    option="--split-periods",
+    help=(
+        f"comtrade_get_data sends a keyed count and a keyed data request for each "
+        f"{MAX_PERIODS} periods, so {MCP_SERIES_PERIODS} periods take at most "
+        f"{2 * MCP_SERIES_PERIODS // MAX_PERIODS + 1} requests"
+    ),
+    source=SOURCE,
+)
+"""The most periods one ``get_data`` call takes, core's ``Ceiling`` (conventions §4).
+
+120 in Python and over HTTP, ten calls of ``MAX_PERIODS``, each counted and fetched, so at
+most 21 requests; ``MCP_SERIES_PERIODS`` on the MCP server, whose ``--split-periods`` sets
+another from 1 to 120 through the tool set's hooks, ``tasks.mcp_add_options`` and
+``tasks.mcp_apply_options`` (sdk-core ADR-0054). The ceiling in force, ``SERIES.value``, is the
+process's: a Python or HTTP call made in the MCP server's process meets the MCP server's
+ceiling too. ``count_data`` and ``get_trade_balance`` keep ``MAX_PERIODS``.
 """

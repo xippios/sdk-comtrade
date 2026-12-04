@@ -5,12 +5,14 @@ among them: those on the task docstrings and the adapters' source first, those o
 packaged lists after the checks of the arguments.
 """
 
+import argparse
 import dataclasses
 import importlib
 import inspect
 import json
 import re
-from collections.abc import Callable, Sequence
+import sys
+from collections.abc import Callable, Iterator, Sequence
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -39,7 +41,7 @@ from xippios.core import (
     UpstreamModel,
     ValidationError,
 )
-from xippios.core.mcp import ToolSet, build_server
+from xippios.core.mcp import ToolSet, build_parser, build_server, main
 from xippios.core.testing import (
     ReplayFixture,
     assert_projection,
@@ -68,8 +70,8 @@ from xippios.comtrade._client import (
     policy,
 )
 from xippios.comtrade.api.get import UPSTREAM_NAMES
-from xippios.comtrade.errors import NARROW, RECORD_LIMIT
-from xippios.comtrade.mcp import build, server
+from xippios.comtrade.errors import MAX_PERIODS, MCP_SERIES_PERIODS, NARROW, RECORD_LIMIT, SERIES
+from xippios.comtrade.mcp import build, run, server
 from xippios.comtrade.models import (
     BilateralData,
     BilateralDataRecord,
@@ -95,6 +97,7 @@ from xippios.comtrade.params import (
     PACKAGED_TABLES,
     RECENT,
     TOOLS_FLOW_CODES,
+    calls_of,
     classification_files,
     validate_bilateral_data,
     validate_get,
@@ -487,17 +490,22 @@ def test_the_keyword_arguments_stand_in_the_specs_one_order() -> None:
 
 
 @pytest.mark.parametrize(
-    ("task", "requests", "then"),
+    ("task", "opening", "requests", "then"),
     [
-        ("count_data", 2, "then the keyed count."),
-        ("get_data", 3, "then the keyed count, as ``count_data``, and the keyed data."),
-        ("get_trade_balance", 2, "then the keyed call."),
-        ("get_bilateral_data", 2, "then the keyed call."),
+        ("count_data", "One call sends", 2, "then the keyed count."),
+        (
+            "get_data",
+            "Up to 12 periods, one call sends",
+            3,
+            "then the keyed count, as ``count_data``, and the keyed data.",
+        ),
+        ("get_trade_balance", "One call sends", 2, "then the keyed call."),
+        ("get_bilateral_data", "One call sends", 2, "then the keyed call."),
     ],
     ids=["count_data", "get_data", "get_trade_balance", "get_bilateral_data"],
 )
 def test_a_task_of_several_requests_states_their_bound_in_its_description(
-    task: str, requests: int, then: str
+    task: str, opening: str, requests: int, then: str
 ) -> None:
     """A task of several requests states their bound, retries counted (conventions §8).
 
@@ -509,10 +517,27 @@ def test_a_task_of_several_requests_states_their_bound_in_its_description(
     attempts = requests * config.retry.max_attempts
     assert config.retry.max_attempts == 4
     assert (
-        f"One call sends at most {requests} requests, {attempts} attempts with retries: the "
+        f"{opening} at most {requests} requests, {attempts} attempts with retries: the "
         "classification file of a product code, without the key and once per process, "
         f"{then}"
     ) in " ".join(description.split())
+
+
+def test_get_data_states_the_bound_of_its_calls_past_12_periods() -> None:
+    """Past 12 periods ``get_data`` sends a keyed count and a keyed data request for each 12,
+    after the one file, so its description states the bound at the ceiling of Python and HTTP,
+    120 periods, and at the MCP server's, 24, retries counted (conventions §4 and §8)."""
+    description, _, _ = (inspect.getdoc(tasks.get_data) or "").partition("\n\nArgs:")
+    most = 2 * SERIES.most // MAX_PERIODS + 1
+    mcp = 2 * MCP_SERIES_PERIODS // MAX_PERIODS + 1
+    attempts = config.retry.max_attempts
+    assert (most, mcp, attempts) == (21, 5, 4)
+    assert (
+        f"Up to {SERIES.most} periods, {MCP_SERIES_PERIODS} over MCP, go in calls of "
+        f"{MAX_PERIODS}, all counted before any is fetched: at most {most} requests, "
+        f"{most * attempts} attempts, and {mcp}, {mcp * attempts} for {MCP_SERIES_PERIODS}."
+    ) in " ".join(description.split())
+    assert "``meta.total`` is the count, ``None`` past 12 periods." in " ".join(description.split())
 
 
 def test_get_data_refuses_over_the_limit_before_fetching(
@@ -1091,11 +1116,27 @@ def _refused(respx_mock: respx.MockRouter, **overrides: object) -> str:
     return str(info.value)
 
 
-def test_thirteen_periods_are_refused_before_any_call(respx_mock: respx.MockRouter) -> None:
-    message = _refused(respx_mock, period=[str(year) for year in range(2010, 2023)])
-    assert message == (
+def test_count_data_refuses_thirteen_periods_before_any_call(respx_mock: respx.MockRouter) -> None:
+    """``count_data`` keeps one call's 12 periods: upstream counts no more in one call."""
+    with pytest.raises(InvalidRequestError) as info:
+        tasks.count_data(**{**CH_EXPORTS_2023, "period": [str(y) for y in range(2010, 2023)]})
+    assert not respx_mock.calls, "validation happens before any call"
+    assert str(info.value) == (
         "period lists 13 periods; UN Comtrade takes at most 12 per call, so split the query "
         "by period. Nothing was sent."
+    )
+
+
+def test_get_data_refuses_more_periods_than_its_ceiling_before_any_call(
+    respx_mock: respx.MockRouter,
+) -> None:
+    """120 periods in Python and over HTTP, core's ``Ceiling`` and its words: 121 are refused
+    before any call, the bound without the MCP server's option, since 120 is the most."""
+    months = [f"{year}{month:02d}" for year in range(2014, 2025) for month in range(1, 13)]
+    message = _refused(respx_mock, freq_code="M", period=months[:121])
+    assert message == (
+        "121 periods asked; one call fetches at most 120 periods. Nothing was sent. Ask for "
+        "fewer periods."
     )
 
 
@@ -4629,3 +4670,358 @@ def test_a_malformed_world_share_period_is_refused_without_offering_recent(
         "period '2023x' is neither a year (YYYY, e.g. '2023') nor a month (YYYYMM, e.g. "
         "'202305'). Nothing was sent."
     )
+
+
+# get_data past 12 periods (https://github.com/xippios/sdk-comtrade/issues/36): its calls of
+# 12, the ceiling of core's Ceiling with the MCP server's --split-periods, and the arguments
+# that one call alone answers.
+
+
+@pytest.fixture
+def restore_the_ceiling() -> Iterator[None]:
+    """The ceiling is process-wide: a test that sets it leaves the Python API's, 120, for the
+    tests after it."""
+    yield
+    SERIES.set(SERIES.most)
+
+
+PLAIN = {"PYTHON_COLORS": "0", "COLUMNS": "100"}
+"""No colors, which Python 3.14's argparse adds under ``FORCE_COLOR``, and a width that
+keeps argparse's text in the lines a test compares."""
+
+
+@pytest.fixture
+def plain_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin ``PLAIN`` for a test that compares argparse's text, whatever terminal the suite
+    runs in; argparse reads both when it prints."""
+    for name, value in PLAIN.items():
+        monkeypatch.setenv(name, value)
+
+
+def test_the_periods_go_in_calls_of_12_in_the_order_given() -> None:
+    """``calls_of`` splits a list in the caller's order and form: 25 periods are three calls,
+    12 are one, one period is one call and none is no call."""
+    years: list[str | int] = [*range(2000, 2012), *map(str, range(2012, 2025))]
+    assert [len(call) for call in calls_of(years)] == [12, 12, 1]
+    assert calls_of(years)[0][0] == 2000
+    assert calls_of(years)[2] == ["2024"]
+    assert calls_of(years[:12]) == [years[:12]]
+    assert calls_of("2023") == [["2023"]]
+    assert calls_of(None) == []
+
+
+@pytest.mark.usefixtures("plain_terminal")
+def test_the_ceiling_of_get_data_and_its_option() -> None:
+    """120 periods for the Python API and the HTTP router, the ceiling in force while no MCP
+    server applied its options, and ``--split-periods`` on core's parser, 24 by default: two
+    calls of 12, at most 5 requests a tool call. The ceiling is core's ``Ceiling``, whose two
+    hooks ``tasks.py`` declares for the tool set (sdk-core ADR-0054, ADR-0063 decision 7)."""
+    from xippios.core import Ceiling
+
+    assert isinstance(SERIES, Ceiling)
+    assert (SERIES.most, SERIES.mcp, SERIES.option, SERIES.unit) == (
+        120,
+        24,
+        "--split-periods",
+        "periods",
+    )
+    assert SERIES.value == 120
+    assert tasks.mcp_add_options == SERIES.add_options
+    assert tasks.mcp_apply_options == SERIES.apply_options
+    tools = build()
+    assert tools.option_defaults().split_periods == MCP_SERIES_PERIODS == 24
+    parser = build_parser(server.name, add_options=tasks.mcp_add_options)
+    assert parser.parse_args(["--split-periods", "36"]).split_periods == 36
+    assert (
+        "--split-periods PERIODS most periods one tool call fetches, 1 to 120 (default 24); "
+        "comtrade_get_data sends a keyed count and a keyed data request for each 12 periods, "
+        "so 24 periods take at most 5 requests"
+    ) in " ".join(parser.format_help().split())
+
+
+SPLIT_REFUSAL = (
+    "the series ceiling, --split-periods on the MCP server, must be a whole number of periods "
+    "from 1 to 120, got {!r}."
+)
+"""Core's ``Ceiling`` words the refusal of a ceiling outside 1 to 120 (sdk-core ADR-0054)."""
+
+
+@pytest.mark.usefixtures("restore_the_ceiling", "plain_terminal")
+def test_the_entry_point_applies_split_periods_or_exits_with_status_2(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``mcp.run`` hands the tool set to core's ``main``: without the option the MCP server
+    starts with 24, ``--split-periods 36`` sets 36 before the server runs, and 121 ends the
+    process with exit status 2 and the refusal on stderr, before anything is served, the
+    ceiling unchanged. ``MCPServer.run`` is replaced on the class, so nothing is served."""
+    from mcp.server.mcpserver import MCPServer
+
+    served: list[dict[str, object]] = []
+    monkeypatch.setattr(MCPServer, "run", lambda self, **kwargs: served.append(kwargs))
+    monkeypatch.setattr(sys, "argv", ["xippios-comtrade-mcp"])
+    run()
+    assert SERIES.value == 24
+    monkeypatch.setattr(sys, "argv", ["xippios-comtrade-mcp", "--split-periods", "36"])
+    run()
+    assert SERIES.value == 36
+    assert served == [{"transport": "stdio"}, {"transport": "stdio"}]
+    with pytest.raises(SystemExit) as refused:
+        main(build, argv=["--split-periods", "121"])
+    assert refused.value.code == 2
+    assert capsys.readouterr().err.endswith(f"error: {SPLIT_REFUSAL.format(121)}\n")
+    assert len(served) == 2, "nothing served after a refusal"
+    assert SERIES.value == 36
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("restore_the_ceiling")
+async def test_the_mcp_server_refuses_25_periods_naming_split_periods(
+    respx_mock: respx.MockRouter,
+) -> None:
+    """With the MCP server's default, 24, 25 periods are refused before any call, in core's
+    words naming the ceiling set for this process and ``--split-periods``; the ceiling is
+    process-wide, so a Python call in that process meets it too."""
+    tasks.mcp_apply_options(argparse.Namespace(split_periods=MCP_SERIES_PERIODS))
+    periods = [str(year) for year in range(2000, 2025)]
+    refusal = (
+        "25 periods asked; one call fetches at most 24 periods, the ceiling set for this "
+        "process (the MCP server starts with 24 by default; --split-periods raises it, up to "
+        "120). Nothing was sent. Ask for fewer periods."
+    )
+    text = await mcp_call_text(server, "comtrade_get_data", {**CH_EXPORTS_2023, "period": periods})
+    assert text == f"error: InvalidRequestError: {refusal}"
+    with pytest.raises(InvalidRequestError) as python:
+        await tasks.get_data_async(**{**CH_EXPORTS_2023, "period": periods})
+    assert str(python.value) == refusal
+    assert not respx_mock.calls, "refused before any call"
+
+
+THIRTEEN_YEARS = [str(year) for year in range(2010, 2023)]
+"""Thirteen years, two calls of ``get_data``: 12, then 1."""
+
+
+def test_past_12_periods_aggregate_by_period_and_max_records_are_refused(
+    respx_mock: respx.MockRouter,
+) -> None:
+    """One call alone answers ``aggregate_by`` naming ``period`` and ``max_records``: past 12
+    periods each would act on every call of 12 apart, so each is refused before any call,
+    naming the calls; with 12 periods both pass, and ``aggregate_by`` without ``period`` passes
+    past 12."""
+    summed = _refused(respx_mock, period=THIRTEEN_YEARS, aggregate_by=["cmdCode", "period"])
+    assert summed == (
+        "aggregate_by ['cmdCode', 'period'] names period, which UN Comtrade would sum within "
+        "each call apart, and 13 periods go in 2 calls of at most 12. Nothing was sent. Ask "
+        "for at most 12 periods, or leave period out of it."
+    )
+    capped = _refused(respx_mock, period=THIRTEEN_YEARS, max_records=500)
+    assert capped == (
+        "max_records 500 would cap the rows of each call apart, and 13 periods go in 2 calls "
+        "of at most 12. Nothing was sent. Ask for at most 12 periods, or leave it out."
+    )
+    twelve = THIRTEEN_YEARS[:12]
+    checked = validate_get(
+        "C", "A", "HS", period=twelve, aggregate_by="period", max_records=500, series=True
+    )
+    assert (checked["aggregate_by"], checked["max_records"]) == ("period", 500)
+    other = validate_get("C", "A", "HS", period=THIRTEEN_YEARS, aggregate_by="cmdCode", series=True)
+    assert other["period"] == THIRTEEN_YEARS
+
+
+def test_a_series_whose_calls_count_0_sends_no_data_request(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """Thirteen years go in two calls, 12 and 1, each counted; both count 0, so no data
+    request is sent, and the answer is the empty list with the note of a count of 0 and no
+    ``meta.total``, since no count of UN Comtrade's counts the whole request (conventions §4).
+
+    NOT RECORDED at these periods: ``count_zero_ch_1900.json``, Switzerland's count of 0 for
+    1900, answers both counts at its own path; UN Comtrade answers alike for every year before
+    1962, since it covers annual trade from 1962
+    (``docs/upstream/help/read-me-first-disclaimer.md``) (conventions §10, kind 3).
+    """
+    counted = replay_fixture("get", "count_zero_ch_1900", match_params=COUNT_ONLY)
+    years = [str(year) for year in range(1900, 1913)]
+    result = tasks.get_data(**{**CH_EXPORTS_2023, "period": years})
+    assert result.data == []
+    assert result.meta.total is None
+    assert result.meta.notes == [tasks.COUNTED_NONE]
+    assert result.meta.request["period"] == years
+    assert [query["period"] for query in sent_query_all(counted)] == [",".join(years[:12]), "1912"]
+    assert len(respx_mock.calls) == counted.call_count == 2
+
+
+def sent_query_all(route: respx.Route) -> list[dict[str, str]]:
+    """The query of each request that ``route`` received, in order, credentials redacted."""
+    return [dict(httpx.URL(url).params.multi_items()) for url in sent_urls(route)]
+
+
+FOURTEEN_YEARS = [str(year) for year in range(2010, 2024)]
+"""Fourteen years, two calls of ``get_data``: 2010 to 2021, then 2022 and 2023."""
+
+CH_EXPORTS_14_YEARS: dict[str, Any] = {
+    **CH_EXPORTS_2023,
+    "period": FOURTEEN_YEARS,
+    "breakdown_mode": "classic",
+}
+"""Switzerland's exports to the World over 14 years, the total row alone, as recorded."""
+
+SERIES_COUNTS = ("count_ch_exports_2010_to_2021_classic", "count_ch_exports_2022_to_2023_classic")
+SERIES_DATA = ("ch_exports_2010_to_2021_classic", "ch_exports_2022_to_2023_classic")
+COUNT_BY_PERIOD = [*COUNT_ONLY, "period"]
+BY_PERIOD = ["period"]
+
+
+def _recorded_url(case: str) -> str:
+    """The URL that the recording ``get/<case>.json`` was answered at."""
+    return load_fixture(GET / f"{case}.json").request.url
+
+
+def test_fourteen_years_are_counted_in_two_calls_then_fetched_in_order(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """Both calls are counted before either is fetched, each request as recorded, and the
+    rows come call after call, one total row a year; ``meta.total`` is ``None``, since no
+    count of UN Comtrade's counts the whole list (conventions §4), and no note names a period,
+    since every year holds a row (https://github.com/xippios/sdk-comtrade/issues/36)."""
+    routes = {
+        **{
+            case: replay_fixture("get", case, match_params=COUNT_BY_PERIOD)
+            for case in SERIES_COUNTS
+        },
+        **{case: replay_fixture("get", case, match_params=BY_PERIOD) for case in SERIES_DATA},
+    }
+    before = datetime.now(UTC)
+    result = tasks.get_data(**CH_EXPORTS_14_YEARS)
+    after = datetime.now(UTC)
+    assert [row.period for row in result.data] == FOURTEEN_YEARS
+    totals = {
+        (row.reporter_code, row.partner_code, row.customs_code, row.mot_code) for row in result.data
+    }
+    assert totals == {(757, 0, "C00", 0)}
+    assert all(isinstance(row.primary_value, Decimal) for row in result.data)
+    assert result.meta.total is None
+    assert result.meta.notes == []
+    assert result.meta.request == CH_EXPORTS_14_YEARS
+    assert_time_between(result.meta.retrieved_at, before, after)
+    first, second = ",".join(FOURTEEN_YEARS[:12]), "2022,2023"
+    queries = [call.request.url.params for call in respx_mock.calls]
+    order = [(query.get("countOnly"), query["period"]) for query in queries]
+    assert order == [("true", first), ("true", second), (None, first), (None, second)]
+    for case, route in routes.items():
+        assert route.call_count == 1, case
+        assert sent_query(route) == recorded_query(load_fixture(GET / f"{case}.json")), case
+
+
+@pytest.mark.parametrize("failing", ["count", "data"])
+def test_a_failure_of_the_second_call_names_the_periods_answered_before_it(
+    failing: str, replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """The second call's count, or its data, answers HTTP 500 to each of the client's four
+    attempts: the caller receives core's ``UpstreamError`` with the status, naming the call it
+    stopped at and the call answered before it, and no row; nothing is sent after it.
+
+    NOT RECORDED for these periods: ``count_cl_code_h6.json``, an HTTP 500 of
+    ``data/v1/get``, served for the second call's count or data request, an outage that
+    the operation answers alike whatever its query (conventions §10, kind 3). The other
+    answers are the recordings of 14 years.
+    """
+    replay_fixture("get", SERIES_COUNTS[0], match_params=COUNT_BY_PERIOD)
+    if failing == "count":
+        stopped = SERIES_COUNTS[1]
+        match = COUNT_BY_PERIOD
+    else:
+        replay_fixture("get", SERIES_COUNTS[1], match_params=COUNT_BY_PERIOD)
+        replay_fixture("get", SERIES_DATA[0], match_params=BY_PERIOD)
+        stopped, match = SERIES_DATA[1], BY_PERIOD
+    failed = replay_fixture(
+        "get", "count_cl_code_h6", match_params=match, url=_recorded_url(stopped)
+    )
+    with pytest.raises(UpstreamError) as info:
+        tasks.get_data(**CH_EXPORTS_14_YEARS)
+    assert info.value.status == 500
+    assert str(info.value).endswith(
+        "The series stopped at 2022 to 2023 after 1 period answered, 2010 to 2021, and returns "
+        "nothing."
+    )
+    assert failed.call_count == 4, "the client's attempts"
+    assert len(respx_mock.calls) == {"count": 5, "data": 7}[failing]
+    assert respx_mock.calls.last.request.url.params["period"] == "2022,2023"
+
+
+def test_a_total_above_100000_over_the_calls_is_refused_before_any_data_request(
+    respx_mock: respx.MockRouter,
+) -> None:
+    """Each call counts under 100,000 and both together above it: ``QueryTooLarge`` names
+    each call's count after the counts, before any data request, since ``get_data`` returns
+    at most 100,000 records over its calls, as one call does.
+
+    NOT RECORDED: the recorded counts of the two calls of 14 years, 12 and 2, changed in
+    memory to 99,999 and 2 (conventions §10, kind 4).
+    """
+    for case, count in zip(SERIES_COUNTS, (99_999, 2), strict=True):
+        recorded = load_fixture(GET / f"{case}.json")
+        body = json.loads(response_from_fixture(recorded).content)
+        body["count"] = count
+        period = httpx.URL(recorded.request.url).params["period"]
+        respx_mock.get(
+            f"{BASE_URL}/data/v1/get/C/A/HS", params={"countOnly": "true", "period": period}
+        ).mock(return_value=httpx.Response(200, json=body))
+    with pytest.raises(QueryTooLarge) as info:
+        tasks.get_data(**CH_EXPORTS_14_YEARS)
+    assert str(info.value) == (
+        "query would return 100,001 records; upstream serves at most 100,000 per call. The "
+        "counts of the 2 calls were sent, 2010 to 2021 counting 99,999, 2022 to 2023 counting "
+        "2, and no data fetched. get_data returns at most 100,000 records over all its calls, "
+        "as one call does: ask for fewer periods, then narrow by reporter or raise the "
+        "aggregation level (for example cmd_code 'AG2' instead of 'AG6'), and check each part "
+        "with count_data (over MCP, the tool comtrade_count_data)."
+    )
+    assert len(respx_mock.calls) == 2
+    assert all(call.request.url.params.get("countOnly") == "true" for call in respx_mock.calls)
+
+
+def test_the_periods_without_a_row_are_named_in_a_note(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """1900 to 1911 count 0 as one call, which is not fetched, and 2022 and 2023 answer a row
+    each: the note names the 12 periods without a row, and ``meta.total`` stays ``None``.
+
+    NOT RECORDED at these periods: ``count_zero_ch_1900.json``, Switzerland's count of 0 for
+    1900, answers the count of 1900 to 1911; UN Comtrade answers alike for every year before
+    1962, since it covers annual trade from 1962
+    (``docs/upstream/help/read-me-first-disclaimer.md``) (conventions §10, kind 3). The count
+    and the data of 2022 and 2023 are the recordings of 14 years.
+    """
+    early = [str(year) for year in range(1900, 1912)]
+    years = [*early, "2022", "2023"]
+    zero = replay_fixture(
+        "get",
+        "count_zero_ch_1900",
+        match_params=COUNT_BY_PERIOD,
+        url=f"{BASE_URL}/data/v1/get/C/A/HS?period={','.join(early)}&countOnly=true",
+    )
+    counted = replay_fixture("get", SERIES_COUNTS[1], match_params=COUNT_BY_PERIOD)
+    fetched = replay_fixture("get", SERIES_DATA[1], match_params=BY_PERIOD)
+    result = tasks.get_data(**{**CH_EXPORTS_14_YEARS, "period": years})
+    assert [row.period for row in result.data] == ["2022", "2023"]
+    assert result.meta.total is None
+    assert result.meta.notes == [
+        f"UN Comtrade answered no row for 12 of the 14 periods: {', '.join(early)}."
+    ]
+    assert (zero.call_count, counted.call_count, fetched.call_count) == (1, 1, 1)
+    assert len(respx_mock.calls) == 3
+
+
+def test_get_data_refuses_a_period_listed_twice_before_any_call(
+    respx_mock: respx.MockRouter,
+) -> None:
+    """Past 12 periods a period listed twice can fall into two calls, whose rows ``get_data``
+    joins, so it would come back twice and count twice toward 100,000: ``get_data`` refuses
+    it before any request, naming it, past 12 periods and within 12 alike, a year given as
+    text and as a number being one period. ``count_data`` sends a list as given, in one call
+    (https://github.com/xippios/sdk-comtrade/pull/96, finding 1)."""
+    past_12 = _refused(respx_mock, period=[*FOURTEEN_YEARS[:12], "2010"])
+    assert past_12 == "period '2010' is listed twice. Nothing was sent. Ask for each period once."
+    within_12 = _refused(respx_mock, period=["2022", "2023", 2023])
+    assert within_12 == "period 2023 is listed twice. Nothing was sent. Ask for each period once."
+    assert validate_get("C", "A", "HS", period=["2023", "2023"])["period"] == ["2023", "2023"]

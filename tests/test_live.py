@@ -135,6 +135,25 @@ async def test_get_data_live() -> None:
     assert total[0].primary_value > 0
 
 
+FOURTEEN_YEARS = [str(year) for year in range(2010, 2024)]
+"""Two calls of ``get_data``, 12 years and 2: four keyed requests, two counts and two data."""
+
+
+async def test_get_data_over_fourteen_years_live() -> None:
+    """Switzerland's exports to the World over 2010 to 2023, the total row alone: one row a
+    year, from two calls each counted before either is fetched
+    (https://github.com/xippios/sdk-comtrade/issues/36)."""
+    result = await tasks.get_data_async(
+        "C", "A", "HS", reporter_code="757", period=FOURTEEN_YEARS, partner_code="0",
+        cmd_code="TOTAL", flow_code="X", breakdown_mode="classic",
+    )  # fmt: skip
+    assert sorted(row.period or "" for row in result.data) == FOURTEEN_YEARS
+    assert all(row.reporter_code == 757 for row in result.data)
+    assert all(isinstance(row.primary_value, Decimal) for row in result.data)
+    assert result.meta.total is None
+    assert result.meta.notes == []
+
+
 async def test_list_reporters_live() -> None:
     """Answered from the packaged table, no request; ``LIVE_LISTS`` compares it with upstream's."""
     result = await tasks.list_reporters_async()
