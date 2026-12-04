@@ -5212,6 +5212,7 @@ PREVIEWS = {
     ("argument", "value", "fragment"),
     [
         ("period", ["2022", "2023"], "period lists 2 periods; UN Comtrade's preview takes one"),
+        ("period", FOURTEEN_YEARS[:13], "period lists 13 periods; UN Comtrade's preview takes"),
         ("cmd_code", ["0901", "090111"], "cmd_code lists 2 product codes; UN Comtrade's preview"),
     ],
 )
@@ -5219,7 +5220,8 @@ def test_a_preview_refuses_a_second_period_or_product_code_before_the_call(
     task: str, argument: str, value: list[str], fragment: str, respx_mock: respx.MockRouter
 ) -> None:
     """The Help Center limits a preview to "1 single period and product per call"
-    (``docs/upstream/help/subscriptions.md``), so a second is refused before the call."""
+    (``docs/upstream/help/subscriptions.md``), so a second is refused before the call, and
+    thirteen periods by that limit, not by the 12 of ``data/v1/get``."""
     with pytest.raises(InvalidRequestError) as info:
         getattr(tasks, task)(**{**PREVIEWS[task], argument: value})
     assert str(info.value).startswith(fragment)
