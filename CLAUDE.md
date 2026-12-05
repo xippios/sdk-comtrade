@@ -111,7 +111,7 @@ public operations" of `docs/upstream/OBSERVED.md`, and the package follows it so
   ("`getComtradeReleases`: the recent releases, newest first").
 - `MCP_CAPS` gives `get_world_share` 400 rows or 150 KB, so one period for every reporter,
   214 rows and 131 KB for 2023 with each time's printed text beside its reading, reaches an
-  agent whole, where the default cap cut it at 157 rows and dropped the USA
+  agent whole, where the default cap cuts it at 102 rows and drops the USA
   ("`getWorldShare` answers one row for each reporter and period").
 - `world_share` and the placeholder `0001-01-01T00:00:00` of an unavailable dataset are kept
   as sent, a `Decimal` and a naive datetime ("The shares and the placeholder of an

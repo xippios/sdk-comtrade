@@ -163,8 +163,8 @@ BULK_TASKS: frozenset[str] = frozenset()
 # classification file (8,262 HS codes) cannot, and its note tells the agent to search. One
 # period's world share for every reporter (214 rows, 131 KB for 2023, each time's printed
 # text beside its reading) reaches an agent whole too, under 150,000 bytes, which keeps
-# room for about 250 rows as 100,000 did before the texts, where the default cap cut it
-# at 157 rows, dropping the USA (842): upstream sends the available rows first, by reporter
+# room for about 250 rows as 100,000 did before the texts, where the default cap cuts it
+# at 102 rows, dropping the USA (842): upstream sends the available rows first, by reporter
 # code, then the unavailable ones in an order the recording does not explain. No cap is
 # paged: an answer of get_data can pass the cache's bound of 8 MiB, core's
 # cache_max_bytes, which the client keeps, and a continuation past it would send its data
