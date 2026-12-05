@@ -1,13 +1,14 @@
 """Live smoke tests, one per task, skipped unless XIPPIOS_LIVE_TESTS=1 (conventions §10).
 
-Every task has its live smoke test here. The keyed tasks spend calls of the key's daily 500;
-the public operations, ``get_comtrade_releases``, ``get_world_share`` and the five
-``_preview`` tasks, send no key, and ``list_commodities`` fetches a public reference file
-without it, while ``list_reporters``, ``list_partners``, ``list_codes``,
-``list_classifications`` and ``list_trade_data_items`` answer from the packaged lists and
-send nothing. After a run, xippios-core's testing plugin prints the requests it sent in
-one line, ``requests sent by the live run: <n>``: in the log of ``live.yml``, that line is
-the count a release cites (``/release-prep``), so this header states none.
+Every task has its live smoke test here. The keyed tasks spend calls of the key's daily 500,
+the two of tariff lines one each; the public operations, ``get_comtrade_releases``,
+``get_world_share`` and the five ``_preview`` tasks, send no key, and ``list_commodities``
+fetches a public reference file without it, while ``list_reporters``, ``list_partners``,
+``list_codes``, ``list_classifications`` and ``list_trade_data_items`` answer from the
+packaged lists and send nothing. After a run, xippios-core's testing plugin prints the
+requests it sent in one line, ``requests sent by the live run: <n>``: in the log of
+``live.yml``, that line is the count a release cites (``/release-prep``), so this header
+states none.
 
 The star import collects core's nightly comparison of each packaged list with the list
 upstream serves now, ``test_packaged_list_is_current``, once per entry of ``LIVE_LISTS``
@@ -303,6 +304,33 @@ async def test_get_data_availability_preview_live() -> None:
 async def test_get_tariffline_availability_preview_live() -> None:
     """Keyless: Switzerland's 2023 tariff-line dataset."""
     result = await tasks.get_tariffline_availability_preview_async(
+        "C", "A", "HS", reporter_code="757", period="2023"
+    )
+    [dataset] = result.data
+    assert (dataset.reporter_code, dataset.period) == (757, 2023)
+    assert dataset.total_records > 0
+    assert dataset.length_cmd_code > 0
+
+
+# The tariff lines and their datasets with the key, one keyed request each
+# (https://github.com/xippios/sdk-comtrade/issues/24).
+
+
+async def test_get_tariffline_data_live() -> None:
+    """Keyed: Switzerland's 2023 imports of 090111 from Brazil, its tariff lines, no count."""
+    result = await tasks.get_tariffline_data_async(
+        "C", "A", "HS", reporter_code="757", period="2023", partner_code="76",
+        cmd_code="090111", flow_code="M",
+    )  # fmt: skip
+    assert result.data
+    assert all((row.reporter_code, row.partner_code) == (757, 76) for row in result.data)
+    assert all(isinstance(row.primary_value, Decimal) for row in result.data)
+    assert result.meta.total is None
+
+
+async def test_get_tariffline_availability_live() -> None:
+    """Keyed: Switzerland's 2023 tariff-line dataset."""
+    result = await tasks.get_tariffline_availability_async(
         "C", "A", "HS", reporter_code="757", period="2023"
     )
     [dataset] = result.data

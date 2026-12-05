@@ -15,7 +15,8 @@ repeats the call. ``meta.retrieved_at`` is the client's time of the answer, a wr
 The keyless twin of a keyed task takes the keyed task's name and ``_preview``, after the
 Help Center's "preview final data", "preview metadata information" and "preview data
 availability" (``get_metadata_preview`` beside ``get_metadata``), and the tasks of tariff
-lines take upstream's word ``tariffline``. They send no key and spend no daily quota.
+lines take upstream's word ``tariffline``, keyed or not (``get_tariffline_data`` beside
+``get_tariffline_data_preview``). The ``_preview`` tasks send no key and spend no daily quota.
 
 ``meta.published_at`` stays ``None`` on every task. Data rows carry no publication date,
 and where upstream does publish release dates it publishes one per reporter and period
@@ -66,8 +67,10 @@ from xippios.comtrade.api.get import ENDPOINT
 from xippios.comtrade.api.get_bilateral_data import ENDPOINT as GET_BILATERAL_DATA
 from xippios.comtrade.api.get_comtrade_releases import ENDPOINT as GET_COMTRADE_RELEASES
 from xippios.comtrade.api.get_da import ENDPOINT as GET_DA
+from xippios.comtrade.api.get_da_tariffline import ENDPOINT as GET_DA_TARIFFLINE
 from xippios.comtrade.api.get_live_update import ENDPOINT as GET_LIVE_UPDATE
 from xippios.comtrade.api.get_metadata import ENDPOINT as GET_METADATA
+from xippios.comtrade.api.get_tariffline import ENDPOINT as GET_TARIFFLINE
 from xippios.comtrade.api.get_trade_balance import ENDPOINT as GET_TRADE_BALANCE
 from xippios.comtrade.api.get_world_share import ENDPOINT as GET_WORLD_SHARE
 from xippios.comtrade.api.preview import ENDPOINT as PREVIEW
@@ -115,6 +118,7 @@ from xippios.comtrade.params import (
     validate_get,
     validate_preview,
     validate_reference_category,
+    validate_tariffline,
     validate_trade_balance,
     validate_world_share,
 )
@@ -130,7 +134,9 @@ __all__ = [
     "get_live_update",
     "get_metadata",
     "get_metadata_preview",
+    "get_tariffline_availability",
     "get_tariffline_availability_preview",
+    "get_tariffline_data",
     "get_tariffline_data_preview",
     "get_trade_balance",
     "get_world_share",
@@ -708,6 +714,176 @@ async def get_data_availability_async(
     answer = await api.get_da(**joined(request))
     meta = ResultMeta(
         source=SOURCE, endpoint=GET_DA, request=request, retrieved_at=answer.retrieved_at
+    )
+    return Result(data=answer.payload.data, meta=meta)
+
+
+def _may_hold_more(rows: int, max_records: int | None) -> str | None:
+    """``get_tariffline_data``'s note where its rows reach the most it asked for: more may match.
+
+    No count of UN Comtrade's tells the rows of a query of tariff lines: ``countOnly`` counted
+    10 records for a query that answered 47 rows (``docs/upstream/OBSERVED.md``, "The free
+    key reaches the tariff lines"). So an answer of ``max_records`` rows may hold less than the
+    query, and so may one of ``RECORD_LIMIT``, the most UN Comtrade serves in one call, past
+    which it cut the answers of ``data/v1/get`` without a word ("Over 100,000 records the
+    answer is cut without a word"; https://github.com/xippios/sdk-comtrade/issues/24).
+    """
+    if max_records is not None:
+        if rows < max_records:
+            return None
+        return (
+            f"UN Comtrade returned {rows:,} records, the most that max_records={max_records} "
+            "asks for: the query may hold more, and no count of UN Comtrade's tells how many."
+        )
+    if rows < RECORD_LIMIT:
+        return None
+    return (
+        f"UN Comtrade returned {rows:,} records, the most it serves in one call: the query may "
+        "hold more, cut without a word, and no count of UN Comtrade's tells how many. Narrow it "
+        "by period, partner or product code, or ask get_tariffline_availability "
+        f"{over_mcp('get_tariffline_availability')} how many records each dataset holds."
+    )
+
+
+@names_codes(**DATA_CODES)
+async def get_tariffline_data_async(
+    type_code: str,
+    freq_code: str,
+    cl_code: str,
+    *,
+    reporter_code: Codes | None = None,
+    period: Codes | None = None,
+    partner_code: Codes | None = None,
+    partner2_code: Codes | None = None,
+    cmd_code: TextCodes | None = None,
+    flow_code: TextCodes | None = None,
+    customs_code: TextCodes | None = None,
+    mot_code: TextCodes | None = None,
+    include_desc: bool | None = None,
+    max_records: int | None = None,
+) -> Result[list[TradeDataTarifflineRecord]]:
+    """Fetch UN Comtrade's tariff lines with the key, up to 12 periods and 100,000 records.
+
+    Upstream's ``getTariffline``: the records of a product code as the reporter files them,
+    the rows that ``get_tariffline_data_preview`` gives one period and product at a time.
+    Switzerland's 2023 imports of ``"090111"`` from Brazil came as 47 rows, about twelve for
+    each of four modes of transport. One call, one of the key's daily quota. No count comes
+    first: ``countOnly`` counted 10 records for a query of 47 rows, so no query above 100,000
+    records is refused before the call, and an answer of 100,000 rows may be cut, as upstream
+    cut ``get_data``'s without a word: a note says so, and ``meta.total`` stays ``None``.
+    Arguments are checked before the call: an unknown code raises ``UnknownCode``, ``"H6"``,
+    13 periods or a month with ``freq_code`` ``"A"`` ``InvalidRequestError``.
+
+    Args:
+        type_code: ``"C"`` goods, the one value the spec lists here.
+        freq_code: ``"A"`` annual or ``"M"`` monthly.
+        cl_code: Product classification, as ``list_codes("clCode")`` lists it: ``"HS"``,
+            whose rows carry the edition the reporter used, ``classification_code`` ``"H6"``
+            for Switzerland 2023. ``"H6"`` is refused before the call, since upstream
+            answered it with HTTP 500 for Switzerland's 2023, which reported in it.
+        reporter_code: Reporters, one or a list, as ``list_reporters`` lists them, e.g.
+            ``"757"`` Switzerland.
+        period: Years ``"2023"`` or months ``"202305"``, one or a list of at most 12, one
+            call's. A month with ``freq_code`` ``"A"`` or a year with ``"M"`` is refused
+            before the call.
+        partner_code: Partners, one or a list, as ``list_partners`` lists them, e.g.
+            ``"76"`` Brazil.
+        partner2_code: Second partners, one or a list, codes of ``list_partners``; a row
+            without one carries ``-1``.
+        cmd_code: Product codes of ``cl_code``, one or a list, e.g. ``"090111"``, or a
+            wildcard such as ``"0901*"``. Checked by shape alone, not against the
+            classification file: a tariff line's code has the digits of its reporter's
+            dataset, ``length_cmd_code`` of ``get_tariffline_availability``.
+        flow_code: Trade flows, one or a list: ``"X"`` exports, ``"M"`` imports.
+        customs_code: Customs procedures, one or a list, e.g. ``"C01"`` clearance for home
+            use.
+        mot_code: Modes of transport, one or a list, e.g. ``"1000"`` air, ``"3200"`` road.
+        include_desc: Upstream's ``includeDesc``: fills ``reporter_desc`` and
+            ``reporter_iso``, the partner and second partner ones, ``flow_desc``,
+            ``customs_desc``, ``mot_desc`` and the quantity unit abbreviations;
+            ``cmd_desc`` stayed ``None``. Without it they are ``None``.
+        max_records: At most this many rows, 1 to 100,000, upstream's ``maxRecords``: ``5``
+            answered 5 of the 47 rows. No count says whether the query holds more, so an
+            answer of ``max_records`` rows carries a note that it may.
+    """
+    request = validate_tariffline(
+        type_code,
+        freq_code,
+        cl_code,
+        reporter_code=reporter_code,
+        period=period,
+        partner_code=partner_code,
+        partner2_code=partner2_code,
+        cmd_code=cmd_code,
+        flow_code=flow_code,
+        customs_code=customs_code,
+        mot_code=mot_code,
+        include_desc=include_desc,
+        max_records=max_records,
+    )
+    answer = await api.get_tariffline(**joined(request))
+    rows = answer.payload.data
+    more = _may_hold_more(len(rows), max_records)
+    meta = ResultMeta(
+        source=SOURCE,
+        endpoint=GET_TARIFFLINE,
+        request=request,
+        retrieved_at=answer.retrieved_at,
+        notes=[more] if more else [],
+    )
+    return Result(data=rows, meta=meta)
+
+
+@names_codes(freq_code=FREQ_CODES, reporter_code=REPORTERS)
+async def get_tariffline_availability_async(
+    type_code: str,
+    freq_code: str,
+    cl_code: str,
+    *,
+    reporter_code: Codes | None = None,
+    period: Codes | None = None,
+    published_date_from: str | None = None,
+    published_date_to: str | None = None,
+) -> Result[list[DataAvailabilityTariffline]]:
+    """List UN Comtrade's tariff-line datasets a query covers, with release dates.
+
+    Upstream's ``getDaTariffline``, the keyed twin of
+    ``get_tariffline_availability_preview``: per reporter and period, the dataset of its
+    tariff lines, how many records it holds, the digits of its product codes
+    (``length_cmd_code``) and when it was first and last released, naive as upstream prints
+    them. One call, one of the key's daily quota. A period nobody reported returns an empty
+    list. Arguments are checked before the call; an unknown reporter code raises
+    ``UnknownCode``, another mistake ``InvalidRequestError``.
+
+    Args:
+        type_code: ``"C"`` goods or ``"S"`` services.
+        freq_code: ``"A"`` annual or ``"M"`` monthly.
+        cl_code: Classification, as ``list_codes("clCode")`` lists it: ``"HS"`` for the
+            tariff lines as reported (Switzerland 2023 is an ``"H6"`` dataset of 2,955,451).
+        reporter_code: Reporters, one or a list, as ``list_reporters`` lists them, e.g.
+            ``"757"`` Switzerland. Omit for every reporter.
+        period: Years ``"2023"`` or months ``"202305"``, one or a list. A month with
+            ``freq_code`` ``"A"`` or a year with ``"M"`` is refused before the call.
+        published_date_from: Upstream's ``publishedDateFrom``, a day ``"2024-01-01"``:
+            datasets released from then on. Switzerland's from ``"2024-01-01"`` to
+            ``"2024-12-31"`` came as one dataset, its 2023.
+        published_date_to: Upstream's ``publishedDateTo``, a day ``"2024-12-31"``.
+    """
+    request = validate_datasets(
+        type_code,
+        freq_code,
+        cl_code,
+        reporter_code=reporter_code,
+        period=period,
+        published_date_from=published_date_from,
+        published_date_to=published_date_to,
+    )
+    answer = await api.get_da_tariffline(**joined(request))
+    meta = ResultMeta(
+        source=SOURCE,
+        endpoint=GET_DA_TARIFFLINE,
+        request=request,
+        retrieved_at=answer.retrieved_at,
     )
     return Result(data=answer.payload.data, meta=meta)
 
@@ -1503,7 +1679,9 @@ get_data_preview = sync(get_data_preview_async)
 get_live_update = sync(get_live_update_async)
 get_metadata = sync(get_metadata_async)
 get_metadata_preview = sync(get_metadata_preview_async)
+get_tariffline_availability = sync(get_tariffline_availability_async)
 get_tariffline_availability_preview = sync(get_tariffline_availability_preview_async)
+get_tariffline_data = sync(get_tariffline_data_async)
 get_tariffline_data_preview = sync(get_tariffline_data_preview_async)
 get_trade_balance = sync(get_trade_balance_async)
 get_world_share = sync(get_world_share_async)

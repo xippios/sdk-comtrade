@@ -308,10 +308,10 @@ Probe: 2026-10-23 and 2026-12-04, `data/v1/get` with `countOnly`; samples
 
 ### The free key reaches the tariff lines
 
-`data/v1/getTariffline`, which no task wraps, answered the free key with 47 rows of
-Switzerland's 2023 imports of `090111` from Brazil, each with `classificationCode` `H6`,
-`customsCode` `C01` and one of four modes of transport. With `countOnly=true` the same query
-counts 10, not 47: what that count counts is unexplained. `data/v1/getDaTariffline` answered
+`data/v1/getTariffline` answered the free key with 47 rows of Switzerland's 2023 imports of
+`090111` from Brazil, each with `classificationCode` `H6`, `customsCode` `C01`, `mosCode` `-1`
+and one of four modes of transport. With `countOnly=true` the same query counts 10, not 47:
+what that count counts is unexplained. `data/v1/getDaTariffline` answered
 Switzerland's 2023 as one dataset in `H6` of 2,955,451 records. Neither answered HTTP 403,
 which the spec gives `getTariffline` for a free key not on its allow-list ("User not
 allowed").
@@ -321,16 +321,50 @@ Probe: 2026-12-04, `data/v1/getTariffline` and `data/v1/getDaTariffline`; sample
 `tests/fixtures/get_tariffline/count_ch_coffee_imports_from_brazil_2023.json` and
 `tests/fixtures/get_da_tariffline/ch_2023.json`.
 
+### `includeDesc` fills the names of the tariff lines
+
+With `includeDesc=true` the 47 tariff lines of Switzerland's 2023 imports of `090111` from
+Brazil carry `reporterDesc` `Switzerland` and `reporterISO` `CHE`, `partnerDesc` `Brazil` and
+`partnerISO` `BRA`, `partner2Desc` and `partner2ISO` `N/A`, `flowDesc` `Import`, `customsDesc`
+`Clearance for home use`, `motDesc` `Air`, `Inland waterway`, `Railway` or `Road`, and
+`qtyUnitAbbr` and `altQtyUnitAbbr` `kg`, each row otherwise as without it. `cmdDesc` stays
+`null`.
+
+Probe: 2026-12-05, `data/v1/getTariffline`; sample
+`tests/fixtures/get_tariffline/ch_coffee_imports_from_brazil_2023_include_desc.json`, beside
+`tests/fixtures/get_tariffline/ch_coffee_imports_from_brazil_2023.json`, recorded 2026-12-04.
+
+### `maxRecords` caps the tariff lines
+
+`maxRecords=5`, which the spec of `getTariffline` does not list either, answered 5 of the 47
+rows, `count` 5, each one of the 47 as answered without it, all five by road, `motCode`
+`3200`. No count tells that the query holds more ("The free key reaches the tariff lines").
+
+Probe: 2026-12-05, `data/v1/getTariffline`; sample
+`tests/fixtures/get_tariffline/ch_coffee_imports_from_brazil_2023_max_records_5.json`.
+
+### The classification `H6` answers HTTP 500 on the tariff lines
+
+`clCode=H6`, asked for the query whose 47 rows in `HS` each carry `classificationCode` `H6`,
+answered HTTP 500 with the body that `data/v1/get` answers it with, `{"error": "Something went
+wrong. Please try again.", "details": null}`, to its one try.
+
+Probe: 2026-12-05, `data/v1/getTariffline`; sample
+`tests/fixtures/get_tariffline/ch_coffee_imports_from_brazil_2023_cl_code_h6.json`.
+
 ### The size of a row
 
 A row of `data/v1/get` is about 900 bytes as sent, the envelope's share included: Switzerland's
 32 rows of 2023 are 28,843 bytes. One of `data/v1/getDa` is about 540, 169 rows in 91,029
-bytes, and one of `tools/v1/getBilateralData` about 1,400, 13 rows in 18,216 bytes.
+bytes, one of `tools/v1/getBilateralData` about 1,400, 13 rows in 18,216 bytes, and one of
+`data/v1/getTariffline` about 630, 47 rows in 29,665 bytes.
 
-Probe: 2026-10-23 and 2026-10-28, `data/v1/get`, `data/v1/getDa` and
-`tools/v1/getBilateralData`; samples `tests/fixtures/get/ch_exports_2023.json` and
-`tests/fixtures/get_da/all_reporters_2023.json`, recorded 2026-10-23, and
-`tests/fixtures/get_bilateral_data/ch_us_exports_13_periods.json`, recorded 2026-10-28.
+Probe: 2026-10-23, 2026-10-28 and 2026-12-04, `data/v1/get`, `data/v1/getDa`,
+`tools/v1/getBilateralData` and `data/v1/getTariffline`; samples
+`tests/fixtures/get/ch_exports_2023.json` and `tests/fixtures/get_da/all_reporters_2023.json`,
+recorded 2026-10-23, `tests/fixtures/get_bilateral_data/ch_us_exports_13_periods.json`,
+recorded 2026-10-28, and
+`tests/fixtures/get_tariffline/ch_coffee_imports_from_brazil_2023.json`, recorded 2026-12-04.
 
 ## Availability, metadata and the release pipeline
 
@@ -351,6 +385,16 @@ datasets: 2022, first released on 2023-02-01 and last on 2024-04-29, and 2023, f
 on 2024-02-02 and last on 2024-06-07. A dataset revised in the range counts.
 
 Probe: 2026-10-23, `data/v1/getDa`; sample `tests/fixtures/get_da/ch_published_2024.json`.
+
+### `getDaTariffline` takes the publication dates
+
+`publishedDateFrom=2024-01-01` with `publishedDateTo=2024-12-31`, for Switzerland, answered
+one tariff-line dataset, its 2023, first released on 2024-02-02 and last on 2024-06-07, the
+dataset that its period alone answers.
+
+Probe: 2026-12-05, `data/v1/getDaTariffline`; sample
+`tests/fixtures/get_da_tariffline/ch_published_2024.json`, beside
+`tests/fixtures/get_da_tariffline/ch_2023.json`, recorded 2026-12-04.
 
 ### `getDa` refuses the spec's `EBSDMX` and `BE5`
 

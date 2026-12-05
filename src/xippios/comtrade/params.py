@@ -10,7 +10,8 @@ fields upstream words it in, under upstream's names, parsed into the list's mode
 (``PACKAGED_LISTS``), a table's records upstream's columns, parsed into its row model
 (``PACKAGED_TABLES``). ``validate_get`` checks the arguments of a ``data/v1/get`` call
 against them, and the free-form ones by shape, before anything is sent (sdk-core ADR-0007);
-``validate_datasets`` does the same for ``data/v1/getDa`` and ``data/v1/getMetadata``,
+``validate_datasets`` does the same for ``data/v1/getDa``, ``data/v1/getMetadata`` and
+``data/v1/getDaTariffline``, ``validate_tariffline`` for ``data/v1/getTariffline``,
 ``validate_trade_balance`` and ``validate_bilateral_data`` for the Tools operations
 ``tools/v1/getTradeBalance`` and ``tools/v1/getBilateralData``, ``validate_world_share``
 for ``public/v1/getWorldShare`` and ``validate_preview`` for ``public/v1/preview`` and
@@ -93,6 +94,7 @@ __all__ = [
     "UNANSWERED_CL_CODES",
     "UNANSWERED_FREQUENCIES",
     "UNANSWERED_PERIODS",
+    "UNANSWERED_TARIFFLINE_CL_CODES",
     "WORLD_SHARE_CUT",
     "Codes",
     "TextCodes",
@@ -108,6 +110,7 @@ __all__ = [
     "validate_get",
     "validate_preview",
     "validate_reference_category",
+    "validate_tariffline",
     "validate_trade_balance",
     "validate_world_share",
 ]
@@ -234,6 +237,15 @@ instead, refused before the call by ``count_data`` and ``get_data``: every HS ed
 ``H5`` each where a reporter used it, while they counted 0 with HTTP 200 where it did not
 (https://github.com/xippios/sdk-comtrade/issues/29; "An HS edition answers HTTP 500 where a
 reporter used it"). The rows of ``HS`` name the edition each reporter used.
+"""
+
+UNANSWERED_TARIFFLINE_CL_CODES: Mapping[str, str] = {"H6": "HS"}
+"""The classifications that ``data/v1/getTariffline`` answers with HTTP 500, each with the one
+to ask instead, refused before the call by ``get_tariffline_data``: ``H6``, which it answered
+with HTTP 500 for Switzerland's 2023, which reported in it, as ``data/v1/get`` did
+(``docs/upstream/OBSERVED.md``, "The classification ``H6`` answers HTTP 500 on the tariff
+lines"; https://github.com/xippios/sdk-comtrade/issues/24). The other editions were not asked
+there.
 """
 
 UNANSWERED_PERIODS: tuple[str, ...] = ("recent",)
@@ -604,12 +616,18 @@ def _check_cl_code(cl_code: str, answered: Sequence[str] = ()) -> None:
     _check_list("cl_code", cl_code, "clCode")
 
 
-def _check_answered_cl_code(cl_code: str) -> None:
-    """Refuse a classification of ``UNANSWERED_CL_CODES``, naming the one to ask instead."""
-    instead = UNANSWERED_CL_CODES.get(cl_code)
+def _check_answered_cl_code(cl_code: str, *, tariff_lines: bool = False) -> None:
+    """Refuse a classification that the operation answers with HTTP 500, naming another.
+
+    The one to ask instead stands in ``UNANSWERED_CL_CODES`` for ``data/v1/get``, or with
+    ``tariff_lines`` in ``UNANSWERED_TARIFFLINE_CL_CODES`` for ``data/v1/getTariffline``.
+    """
+    unanswered = UNANSWERED_TARIFFLINE_CL_CODES if tariff_lines else UNANSWERED_CL_CODES
+    operation = "data/v1/getTariffline" if tariff_lines else "data/v1/get"
+    instead = unanswered.get(cl_code)
     if instead is not None:
         raise _refused(
-            f"cl_code {cl_code!r} is answered with HTTP 500 by UN Comtrade's data/v1/get",
+            f"cl_code {cl_code!r} is answered with HTTP 500 by UN Comtrade's {operation}",
             f"Ask for {instead!r} instead: its rows name the edition each reporter used in "
             "classification_code.",
         )
@@ -828,6 +846,70 @@ def validate_get(
     )
 
 
+def validate_tariffline(
+    type_code: str,
+    freq_code: str,
+    cl_code: str,
+    *,
+    reporter_code: Codes | None = None,
+    period: Codes | None = None,
+    partner_code: Codes | None = None,
+    partner2_code: Codes | None = None,
+    cmd_code: TextCodes | None = None,
+    flow_code: TextCodes | None = None,
+    customs_code: TextCodes | None = None,
+    mot_code: TextCodes | None = None,
+    include_desc: bool | None = None,
+    max_records: int | None = None,
+) -> dict[str, Any]:
+    """Check the arguments of a ``data/v1/getTariffline`` call before anything is sent.
+
+    ``validate_get``'s checks for the parameters the two share, ``period`` at most
+    ``MAX_PERIODS`` periods, one call's, except that a classification is refused by
+    ``UNANSWERED_TARIFFLINE_CL_CODES``, ``H6``, and that ``"ALL"`` is refused by shape, as by
+    every task but ``count_data`` and ``get_data``, since only ``data/v1/get`` was recorded
+    answering it. Product codes are checked by shape alone: a tariff line's code has the digits
+    of its reporter's dataset, ``length_cmd_code``, which a classification file's codes need
+    not have. Values are never rewritten, and the first problem ends the checks.
+
+    Returns:
+        The arguments that are set, under the task's parameter names, in signature order.
+
+    Raises:
+        UnknownCode: A code that its packaged list or table lacks (conventions §5).
+        InvalidRequestError: Any other first problem, and that nothing was sent.
+    """
+    _check_list("type_code", type_code, "typeCode")
+    _check_list("freq_code", freq_code, "freqCode")
+    _check_list("cl_code", cl_code, "clCode")
+    _check_answered_cl_code(cl_code, tariff_lines=True)
+    _check_areas("reporter_code", reporter_code, "reporter")
+    _check_period(period)
+    _check_frequency(freq_code, period)
+    _check_areas("partner_code", partner_code, "partner")
+    _check_areas("partner2_code", partner2_code, "partner")
+    _check_cmd_code(cmd_code, cl_code)
+    _check_list("flow_code", flow_code, "flowCode")
+    _check_list("customs_code", customs_code, "customsCode")
+    _check_list("mot_code", mot_code, "motCode")
+    _check_max_records(max_records)
+    return _set(
+        type_code=type_code,
+        freq_code=freq_code,
+        cl_code=cl_code,
+        reporter_code=reporter_code,
+        period=period,
+        partner_code=partner_code,
+        partner2_code=partner2_code,
+        cmd_code=cmd_code,
+        flow_code=flow_code,
+        customs_code=customs_code,
+        mot_code=mot_code,
+        include_desc=include_desc,
+        max_records=max_records,
+    )
+
+
 TOOLS_FLOW_CODES: tuple[str, ...] = ("M", "X")
 """The ``flowCode`` values ``tools/v1/getBilateralData`` takes, one per call: the spec's enum.
 
@@ -1016,9 +1098,9 @@ def validate_datasets(
     published_date_from: str | None = None,
     published_date_to: str | None = None,
 ) -> dict[str, Any]:
-    """Check the arguments of a call of ``getDa``, ``getMetadata`` or a keyless twin.
+    """Check the arguments of ``getDa``, ``getMetadata``, ``getDaTariffline`` or a twin.
 
-    The twins are ``public/v1/getMetadata``, ``public/v1/getDA`` and
+    The keyless twins are ``public/v1/getMetadata``, ``public/v1/getDA`` and
     ``public/v1/getDATariffline``, which take no publication dates.
 
     The same checks as ``validate_get`` for the parameters the two share with it, except

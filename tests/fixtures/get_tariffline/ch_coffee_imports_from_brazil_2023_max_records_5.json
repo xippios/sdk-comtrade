@@ -1,0 +1,77 @@
+{
+  "recorded_at": "2026-12-05T00:19:23.723400Z",
+  "request": {
+    "body": null,
+    "body_base64": false,
+    "content_type": null,
+    "method": "GET",
+    "url": "https://comtradeapi.un.org/data/v1/getTariffline/C/A/HS?reporterCode=757&period=2023&partnerCode=76&cmdCode=090111&flowCode=M&maxRecords=5"
+  },
+  "response": {
+    "body": "{\"elapsedTime\":\"0.41 secs\",\"count\":5,\"data\":[{\"typeCode\":\"C\",\"freqCode\":\"A\",\"refPeriodId\":20230101,\"period\":2023,\"reporterCode\":757,\"reporterDesc\":null,\"reporterISO\":null,\"flowCode\":\"M\",\"flowDesc\":null,\"partnerCode\":76,\"partnerDesc\":null,\"partnerISO\":null,\"partner2Code\":-1,\"partner2Desc\":null,\"partner2ISO\":null,\"classificationCode\":\"H6\",\"cmdCode\":\"090111\",\"cmdDesc\":null,\"customsCode\":\"C01\",\"customsDesc\":null,\"mosCode\":\"-1\",\"motCode\":3200,\"motDesc\":null,\"qtyUnitCode\":8,\"qtyUnitAbbr\":null,\"qty\":1099660.0,\"altQtyUnitCode\":8,\"altQtyUnitAbbr\":null,\"altQty\":1099660.0,\"netWgt\":1099660.0,\"grossWgt\":0.0,\"cifvalue\":5188090.33758024,\"fobvalue\":0.0,\"primaryValue\":5188090.33758024},{\"typeCode\":\"C\",\"freqCode\":\"A\",\"refPeriodId\":20230101,\"period\":2023,\"reporterCode\":757,\"reporterDesc\":null,\"reporterISO\":null,\"flowCode\":\"M\",\"flowDesc\":null,\"partnerCode\":76,\"partnerDesc\":null,\"partnerISO\":null,\"partner2Code\":-1,\"partner2Desc\":null,\"partner2ISO\":null,\"classificationCode\":\"H6\",\"cmdCode\":\"090111\",\"cmdDesc\":null,\"customsCode\":\"C01\",\"customsDesc\":null,\"mosCode\":\"-1\",\"motCode\":3200,\"motDesc\":null,\"qtyUnitCode\":8,\"qtyUnitAbbr\":null,\"qty\":1100670.0,\"altQtyUnitCode\":8,\"altQtyUnitAbbr\":null,\"altQty\":1100670.0,\"netWgt\":1100670.0,\"grossWgt\":0.0,\"cifvalue\":5263835.8503846,\"fobvalue\":0.0,\"primaryValue\":5263835.8503846},{\"typeCode\":\"C\",\"freqCode\":\"A\",\"refPeriodId\":20230101,\"period\":2023,\"reporterCode\":757,\"reporterDesc\":null,\"reporterISO\":null,\"flowCode\":\"M\",\"flowDesc\":null,\"partnerCode\":76,\"partnerDesc\":null,\"partnerISO\":null,\"partner2Code\":-1,\"partner2Desc\":null,\"partner2ISO\":null,\"classificationCode\":\"H6\",\"cmdCode\":\"090111\",\"cmdDesc\":null,\"customsCode\":\"C01\",\"customsDesc\":null,\"mosCode\":\"-1\",\"motCode\":3200,\"motDesc\":null,\"qtyUnitCode\":8,\"qtyUnitAbbr\":null,\"qty\":1025530.0,\"altQtyUnitCode\":8,\"altQtyUnitAbbr\":null,\"altQty\":1025530.0,\"netWgt\":1025530.0,\"grossWgt\":0.0,\"cifvalue\":4915475.6929019,\"fobvalue\":0.0,\"primaryValue\":4915475.6929019},{\"typeCode\":\"C\",\"freqCode\":\"A\",\"refPeriodId\":20230101,\"period\":2023,\"reporterCode\":757,\"reporterDesc\":null,\"reporterISO\":null,\"flowCode\":\"M\",\"flowDesc\":null,\"partnerCode\":76,\"partnerDesc\":null,\"partnerISO\":null,\"partner2Code\":-1,\"partner2Desc\":null,\"partner2ISO\":null,\"classificationCode\":\"H6\",\"cmdCode\":\"090111\",\"cmdDesc\":null,\"customsCode\":\"C01\",\"customsDesc\":null,\"mosCode\":\"-1\",\"motCode\":3200,\"motDesc\":null,\"qtyUnitCode\":8,\"qtyUnitAbbr\":null,\"qty\":1005680.0,\"altQtyUnitCode\":8,\"altQtyUnitAbbr\":null,\"altQty\":1005680.0,\"netWgt\":1005680.0,\"grossWgt\":0.0,\"cifvalue\":4578461.452689241,\"fobvalue\":0.0,\"primaryValue\":4578461.452689241},{\"typeCode\":\"C\",\"freqCode\":\"A\",\"refPeriodId\":20230101,\"period\":2023,\"reporterCode\":757,\"reporterDesc\":null,\"reporterISO\":null,\"flowCode\":\"M\",\"flowDesc\":null,\"partnerCode\":76,\"partnerDesc\":null,\"partnerISO\":null,\"partner2Code\":-1,\"partner2Desc\":null,\"partner2ISO\":null,\"classificationCode\":\"H6\",\"cmdCode\":\"090111\",\"cmdDesc\":null,\"customsCode\":\"C01\",\"customsDesc\":null,\"mosCode\":\"-1\",\"motCode\":3200,\"motDesc\":null,\"qtyUnitCode\":8,\"qtyUnitAbbr\":null,\"qty\":1166010.0,\"altQtyUnitCode\":8,\"altQtyUnitAbbr\":null,\"altQty\":1166010.0,\"netWgt\":1166010.0,\"grossWgt\":0.0,\"cifvalue\":4975887.8627159,\"fobvalue\":0.0,\"primaryValue\":4975887.8627159}],\"error\":\"\"}",
+    "body_base64": false,
+    "headers": [
+      [
+        "content-type",
+        "application/json; charset=utf-8"
+      ],
+      [
+        "request-context",
+        "appId=cid-v1:9b6e1d5a-3728-46ff-b743-6d33d23e54a6"
+      ],
+      [
+        "x-frame-options",
+        "deny"
+      ],
+      [
+        "x-content-type-options",
+        "nosniff"
+      ],
+      [
+        "x-xss-protection",
+        "1;mode=block"
+      ],
+      [
+        "strict-transport-security",
+        "max-age=31536000;includeSubDomains"
+      ],
+      [
+        "content-security-policy",
+        "frame-src 'self'"
+      ],
+      [
+        "x-permitted-cross-domain-policies",
+        "none"
+      ],
+      [
+        "referrer-policy",
+        "no-referrer-when-downgrade"
+      ],
+      [
+        "permissions-policy",
+        "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
+      ],
+      [
+        "x-ratelimit-remaining",
+        "0"
+      ],
+      [
+        "x-ratelimit-limit",
+        "1"
+      ],
+      [
+        "x-ratelimit-operation-remaining",
+        "58"
+      ],
+      [
+        "x-ratelimit-operation-limit",
+        "60"
+      ],
+      [
+        "date",
+        "Sat, 05 Dec 2026 00:19:24 GMT"
+      ]
+    ],
+    "status": 200
+  }
+}

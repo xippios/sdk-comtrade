@@ -1,0 +1,69 @@
+{
+  "recorded_at": "2026-12-05T00:19:29.011747Z",
+  "request": {
+    "body": null,
+    "body_base64": false,
+    "content_type": null,
+    "method": "GET",
+    "url": "https://comtradeapi.un.org/data/v1/getDaTariffline/C/A/HS?reporterCode=757&publishedDateFrom=2024-01-01&publishedDateTo=2024-12-31"
+  },
+  "response": {
+    "body": "{\"elapsedTime\":\"1.59 secs\",\"count\":1,\"data\":[{\"datasetCode\":20757202301202100,\"typeCode\":\"C\",\"freqCode\":\"A\",\"period\":2023,\"reporterCode\":757,\"reporterISO\":\"CHE\",\"classificationCode\":\"H6\",\"isOriginalClassification\":true,\"isExtendedFlowCode\":false,\"isExtendedPartnerCode\":true,\"isExtendedPartner2Code\":false,\"isExtendedCmdCode\":true,\"isExtendedCustomsCode\":true,\"isExtendedMotCode\":true,\"totalRecords\":2955451,\"datasetChecksum\":1514162393,\"lengthCmdCode\":6,\"firstReleased\":\"2024-02-02T04:55:14.0933333\",\"lastReleased\":\"2024-06-07T17:07:48.0633333\"}],\"error\":\"\"}",
+    "body_base64": false,
+    "headers": [
+      [
+        "content-type",
+        "application/json; charset=utf-8"
+      ],
+      [
+        "request-context",
+        "appId=cid-v1:9b6e1d5a-3728-46ff-b743-6d33d23e54a6"
+      ],
+      [
+        "x-frame-options",
+        "deny"
+      ],
+      [
+        "x-content-type-options",
+        "nosniff"
+      ],
+      [
+        "x-xss-protection",
+        "1;mode=block"
+      ],
+      [
+        "strict-transport-security",
+        "max-age=31536000;includeSubDomains"
+      ],
+      [
+        "content-security-policy",
+        "frame-src 'self'"
+      ],
+      [
+        "x-permitted-cross-domain-policies",
+        "none"
+      ],
+      [
+        "referrer-policy",
+        "no-referrer-when-downgrade"
+      ],
+      [
+        "permissions-policy",
+        "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
+      ],
+      [
+        "x-ratelimit-remaining",
+        "0"
+      ],
+      [
+        "x-ratelimit-limit",
+        "1"
+      ],
+      [
+        "date",
+        "Sat, 05 Dec 2026 00:19:30 GMT"
+      ]
+    ],
+    "status": 200
+  }
+}
