@@ -161,13 +161,15 @@ BULK_TASKS: frozenset[str] = frozenset()
 # Result caps of their own, keyed by the task function's name (conventions §8,
 # sdk-core ADR-0038): the reporter (256) and partner (310) tables reach an agent whole; a
 # classification file (8,262 HS codes) cannot, and its note tells the agent to search. One
-# period's world share for every reporter (214 rows, 88.5 KB for 2023) reaches an agent
-# whole too, where the default cap cut it at 157 rows, dropping the USA (842): upstream
-# sends the available rows first, by reporter code, then the unavailable ones in an order
-# the recording does not explain. No cap is paged: an answer of get_data can pass the
-# cache's bound of 8 MiB, core's cache_max_bytes, which the client keeps, and a
-# continuation past it would send its data request again, a keyed call, while the cache
-# keeps its count for 300 s (conventions §8, sdk-core ADR-0061, decision 9).
+# period's world share for every reporter (214 rows, 131 KB for 2023, each time's printed
+# text beside its reading) reaches an agent whole too, under 150,000 bytes, which keeps
+# room for about 250 rows as 100,000 did before the texts, where the default cap cuts it
+# at 102 rows, dropping the USA (842): upstream sends the available rows first, by reporter
+# code, then the unavailable ones in an order the recording does not explain. No cap is
+# paged: an answer of get_data can pass the cache's bound of 8 MiB, core's
+# cache_max_bytes, which the client keeps, and a continuation past it would send its data
+# request again, a keyed call, while the cache keeps its count for 300 s (conventions §8,
+# sdk-core ADR-0061, decision 9).
 MCP_CAPS: Mapping[str, ResultCap] = {
     "list_reporters": ResultCap(max_rows=400, max_bytes=100_000),
     "list_partners": ResultCap(max_rows=400, max_bytes=100_000),
@@ -178,7 +180,7 @@ MCP_CAPS: Mapping[str, ResultCap] = {
     ),
     "get_world_share": ResultCap(
         max_rows=400,
-        max_bytes=100_000,
+        max_bytes=150_000,
         note='narrow by reporter_code (e.g. "842") or period (e.g. "2023") to see the rest',
     ),
 }
@@ -678,11 +680,12 @@ async def get_data_availability_async(
 
     Upstream's ``getDa``: which reporters have published data for which periods, in which
     classification, how many records each dataset holds and when it was first and last
-    released (``first_released``, ``last_released``, naive datetimes as upstream sends
-    them). One call. A period nobody reported returns an empty list. Arguments are checked
-    before the call; an unknown reporter code raises ``UnknownCode``, an
-    ``InvalidRequestError`` naming the packaged list and the closest area, another
-    mistake ``InvalidRequestError`` naming the closest valid value.
+    released (``first_released``, ``last_released``, naive datetimes, each beside its text
+    as upstream prints it, ``first_released_text``, ``last_released_text``). One call. A
+    period nobody reported returns an empty list. Arguments are checked before the call; an
+    unknown reporter code raises ``UnknownCode``, an ``InvalidRequestError`` naming the
+    packaged list and the closest area, another mistake ``InvalidRequestError`` naming the
+    closest valid value.
 
     Args:
         type_code: ``"C"`` goods or ``"S"`` services.
@@ -726,7 +729,8 @@ def _may_hold_more(rows: int, max_records: int | None) -> str | None:
     key reaches the tariff lines"). So an answer of ``max_records`` rows may hold less than the
     query, and so may one of ``RECORD_LIMIT``, the most UN Comtrade serves in one call, past
     which it cut the answers of ``data/v1/get`` without a word ("Over 100,000 records the
-    answer is cut without a word"; https://github.com/xippios/sdk-comtrade/issues/24).
+    answer is cut without a word"; https://github.com/xippios/sdk-comtrade/issues/24). The
+    note is that fact alone, one sentence, and says no more of what to do (conventions §4).
     """
     if max_records is not None:
         if rows < max_records:
@@ -739,9 +743,7 @@ def _may_hold_more(rows: int, max_records: int | None) -> str | None:
         return None
     return (
         f"UN Comtrade returned {rows:,} records, the most it serves in one call: the query may "
-        "hold more, cut without a word, and no count of UN Comtrade's tells how many. Narrow it "
-        "by period, partner or product code, or ask get_tariffline_availability "
-        f"{over_mcp('get_tariffline_availability')} how many records each dataset holds."
+        "hold more, cut without a word, and no count of UN Comtrade's tells how many."
     )
 
 
@@ -1206,12 +1208,12 @@ async def get_world_share_async(
     trade. A row with ``is_available`` false still carries a ``world_share``, but
     ``first_released`` and ``last_released`` read ``0001-01-01T00:00:00``, upstream's
     placeholder on unavailable datasets, kept as sent; upstream states no meaning for
-    ``is_available`` or ``data_count``. The four times are naive, as upstream prints them.
-    Keyless: no key is sent and no daily quota is spent. One call, rows in upstream's order;
-    a period nobody reported returns an empty list. The MCP tool returns up to 400 rows or
-    100 KB, so one period for every reporter reaches an agent whole. Arguments are checked
-    before the call: an unknown reporter code raises ``UnknownCode``, another mistake
-    ``InvalidRequestError``.
+    ``is_available`` or ``data_count``. The four times are naive, each beside its text as
+    upstream prints it. Keyless: no key is sent and no daily quota is spent. One call, rows in
+    upstream's order; a period nobody reported returns an empty list. The MCP tool returns up
+    to 400 rows or 150 KB, so one period for every reporter reaches an agent whole. Arguments
+    are checked before the call: an unknown reporter code raises ``UnknownCode``, another
+    mistake ``InvalidRequestError``.
 
     Args:
         type_code: ``"C"`` goods or ``"S"`` services.
@@ -1290,6 +1292,7 @@ async def get_data_preview_async(
         partner_code=partner_code,
         cmd_code=cmd_code,
         flow_code=flow_code,
+        keyed="get_data",
     )
     answer = await api.preview(**joined(request))
     meta = ResultMeta(
@@ -1352,6 +1355,7 @@ async def get_tariffline_data_preview_async(
         flow_code=flow_code,
         customs_code=customs_code,
         mot_code=mot_code,
+        keyed="get_tariffline_data",
     )
     answer = await api.preview_tariffline(**joined(request))
     meta = ResultMeta(
@@ -1612,16 +1616,18 @@ async def list_codes_async(param: str) -> Result[list[CodeValue]]:
             ``ListofReferences.json`` for ``clCode``. ``"MIF"`` and ``"XIF"``
             (``flowCode``), ``"BE"`` and ``"TM"`` (``clCode``), ``typeCode``,
             ``breakdownMode`` and ``aggregateBy`` carry no words. ``mosCode`` lists
-            ``ModeOfSupply.json``'s ids, not proven parameter values (``data/v1/get``
-            refused ``"Mode 1"`` and accepted ``"0"`` and ``"1"``).
+            ``ModeOfSupply.json``'s ids, while ``mos_code`` takes ``"0"`` to ``"4"``, the
+            values that ``data/v1/get`` filtered by, where it refused ``"Mode 1"``, as the
+            list's note says.
     """
     request = validate_code_list(param)
     packaged = PackagedList.load(PACKAGE, param)
     rows: list[CodeValue] = list(packaged.parse(PACKAGED_LISTS[param], source=SOURCE))
     meta = packaged.meta(SOURCE, request=request)
     if param in NOTED_LISTS and packaged.note:
+        # Through the constructor, so that core's check of each note reads them (conventions §4).
         left_out = [match.group() for match in LEFT_OUT.finditer(packaged.note)]
-        meta = meta.model_copy(update={"notes": left_out})
+        meta = ResultMeta(**meta.model_dump(exclude={"notes"}), notes=left_out)
     return Result(data=rows, meta=meta)
 
 

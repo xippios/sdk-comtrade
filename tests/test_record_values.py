@@ -222,7 +222,8 @@ def test_a_request_that_probes_http_500_goes_on_after_it_alone() -> None:
     The request of ``H6`` probes it, the last: ``data/v1/get`` answered that edition with HTTP
     500 for Switzerland's 2023.
 
-    NOT RECORDED: the bodiless 500 and 503 are inputs of the test (conventions §10, kind 5).
+    Each bodiless response, the 500 and the 503 handed to the run's check alone, is an input
+    of the test, not an answer from UN Comtrade.
     """
     *plain_ones, probe = values.REQUESTS
     plain = plain_ones[0]
@@ -491,12 +492,12 @@ def test_a_401_without_the_key_is_an_answer() -> None:
     """With the key, an HTTP 401 refuses the key and ends a run; without it, it is an answer,
     which says that the operation needs one.
 
-    NOT RECORDED: the 401 is the recorded answer of ``data/v1/get`` to an unknown key, handed
-    to the run's check alone (conventions §10, kind 3).
+    The recorded 401 of ``data/v1/get`` to an unknown key, handed to the run's check alone, is
+    an input of the test, not an answer from UN Comtrade.
     """
     keyed = values.REQUESTS[0]
     keyless = dataclasses.replace(keyed, keyed=False)
-    refused = unauthorized()
+    refused = recorded("get", "invalid_key")
     response = httpx.Response(refused.status, headers=refused.headers, content=refused.content)
     assert values.ends_the_run(keyed, response) == "HTTP 401, the key refused"
     assert values.ends_the_run(keyless, response) is None
@@ -560,8 +561,8 @@ class SlowUpstream(BaseHTTPRequestHandler):
     """A server on this machine that answers each request after ``SLOW`` seconds, keeping when
     each arrived and when its answer went out.
 
-    NOT RECORDED: its answer, ``{"count": 0, "data": []}``, has no upstream shape and is an
-    input of the test, not an answer from UN Comtrade (conventions §10, kind 5).
+    NOT RECORDED: its answer, ``{"count": 0, "data": []}``, is of no shape UN Comtrade sends
+    (conventions §10, kind 5).
     """
 
     arrived: ClassVar[list[float]] = []
