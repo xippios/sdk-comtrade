@@ -109,8 +109,9 @@ public operations" of `docs/upstream/OBSERVED.md`, and the package follows it so
 - The release list fits the default MCP cap, so `get_comtrade_releases` has no cap of its
   own, and its rows stay in upstream's order, which the spec does not state
   ("`getComtradeReleases`: the recent releases, newest first").
-- `MCP_CAPS` gives `get_world_share` 400 rows or 100 KB, so one period for every reporter
-  reaches an agent whole, where the default cap cut it at 157 rows and dropped the USA
+- `MCP_CAPS` gives `get_world_share` 400 rows or 150 KB, so one period for every reporter,
+  214 rows and 131 KB for 2023 with each time's printed text beside its reading, reaches an
+  agent whole, where the default cap cut it at 157 rows and dropped the USA
   ("`getWorldShare` answers one row for each reporter and period").
 - `world_share` and the placeholder `0001-01-01T00:00:00` of an unavailable dataset are kept
   as sent, a `Decimal` and a naive datetime ("The shares and the placeholder of an
@@ -188,12 +189,13 @@ call, without `search` and without a cap of their own, since each list fits the 
 with their text (core's `closest`, by code and then by text).
 
 `MCP_CAPS` in `tasks.py` gives four tasks result caps of their own (sdk-core ADR-0038),
-each 400 rows or 100 KB: three list tasks and `get_world_share`. `list_reporters` (256
-rows, 69 KB) and `list_partners` (310, 83 KB) reach an agent whole, past Switzerland and the
-USA, where the default cap of 200 rows cut them in upstream's alphabetical order. A
-classification does not fit (8,262 HS codes); the cap's note tells the agent to search.
-Those three take `search`, a case-insensitive substring of the code, the ISO alpha-3
-(reporters, partners) or the text. One period of `get_world_share` for every reporter
+400 rows or 100 KB for three list tasks, and 400 rows or 150 KB for `get_world_share`.
+`list_reporters` (256 rows, 69 KB) and `list_partners` (310, 83 KB) reach an agent whole,
+past Switzerland and the USA, where the default cap of 200 rows cut them in upstream's
+alphabetical order. A classification does not fit (8,262 HS codes); the cap's note tells
+the agent to search. Those three take `search`, a case-insensitive substring of the code,
+the ISO alpha-3 (reporters, partners) or the text. One period of `get_world_share` for
+every reporter (214 rows, 131 KB for 2023, each time's printed text beside its reading)
 reaches an agent whole; its note says to narrow by `reporter_code` or `period`.
 
 When recording fixtures, budget the calls. The package client retries 429, 5xx and
