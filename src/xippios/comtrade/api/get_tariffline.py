@@ -4,8 +4,9 @@ Reference: ``docs/upstream/apidocs/comtrade.json``, operation ``getTariffline`` 
 ``get-gettariffline``); parameters in the order and spelling the spec lists them, the
 parameters of ``data/v1/get`` without ``aggregateBy`` and ``breakdownMode``. One query
 parameter the spec does not list is sent as the wrapper of ``data/v1/get`` sends it, after
-those it lists: ``maxRecords``, which caps the rows there (``docs/upstream/OBSERVED.md``,
-"``maxRecords`` caps the rows"). The spec answers ``getTariffline`` with HTTP 403 "User not
+those it lists: ``maxRecords``, which caps the rows there and here
+(``docs/upstream/OBSERVED.md``, "``maxRecords`` caps the rows" and "``maxRecords`` caps the
+tariff lines"). The spec answers ``getTariffline`` with HTTP 403 "User not
 allowed" for a free key not on its allow-list. What upstream answered the free key stands in
 ``docs/upstream/OBSERVED.md`` under "Trade data": "The free key reaches the tariff lines".
 

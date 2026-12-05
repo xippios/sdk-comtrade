@@ -40,14 +40,16 @@ src/xippios/comtrade/
                    upstream's spelling
   params.py        also PACKAGED_TABLES, CL_CODES_FROM_SPEC, TOOLS_FLOW_CODES, RECENT and
                    classification_files(); what the recordings of scripts/record_values.py
-                   settle: UNANSWERED_FREQUENCIES, UNANSWERED_CL_CODES, UNANSWERED_PERIODS,
-                   TOOLS_CL_CODES, WORLD_SHARE_CUT and FILTERING_MOS_CODES; EVERY_CMD_CODE,
+                   settle: UNANSWERED_FREQUENCIES, UNANSWERED_CL_CODES,
+                   UNANSWERED_TARIFFLINE_CL_CODES, UNANSWERED_PERIODS, TOOLS_CL_CODES,
+                   WORLD_SHARE_CUT and FILTERING_MOS_CODES; EVERY_CMD_CODE,
                    the ALL that validate_get alone takes; Codes and TextCodes, one code or a
                    list of them, and joined(), which sends a list as UN Comtrade's
                    comma-separated text; calls_of(), get_data's periods in calls of 12;
                    and the checks run before a call, each refusing the first problem:
-                   validate_get(), validate_datasets(), validate_preview(), which takes
-                   PREVIEW_PER_CALL periods and product codes, validate_trade_balance(),
+                   validate_get(), validate_datasets(), validate_tariffline(),
+                   validate_preview(), which takes PREVIEW_PER_CALL periods and product
+                   codes, validate_trade_balance(),
                    validate_bilateral_data(), validate_world_share(),
                    validate_classification_file(), validate_code_list() and
                    validate_reference_category(); then file_cmd_codes(), the product
@@ -78,8 +80,9 @@ tests/
                    its order, its queries in each wrapper's spelling, none a recording's,
                    its stops on a 429, a 401 to the key, the quota's 403, a 5xx it does not
                    probe and a transport failure, and what it keeps of each answer, an empty
-                   one, a refusal and a keyless request's 401 or 403 among them; and its
-                   pace, against a slow server on this machine
+                   one, a refusal, the 5xx it probes, a 403 that names no quota and a
+                   keyless request's 401 among them; and its pace, against a slow server on
+                   this machine
   test_observed.py docs/upstream/OBSERVED.md as committed: each note's probe, operation
                    and sample, the dates of its samples, that the package's own text
                    dates no answer outside it, and that the copier answers name the
