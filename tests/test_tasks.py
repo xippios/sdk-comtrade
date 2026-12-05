@@ -41,7 +41,7 @@ from xippios.core import (
     UpstreamModel,
     ValidationError,
 )
-from xippios.core.mcp import ToolSet, build_parser, build_server, main
+from xippios.core.mcp import ToolSet, build_parser, build_server, cap_result, main
 from xippios.core.testing import (
     ReplayFixture,
     assert_projection,
@@ -3938,7 +3938,7 @@ def test_world_share_has_a_cap_of_its_own() -> None:
 async def test_one_period_for_every_reporter_reaches_an_agent_whole(
     replay_fixture: ReplayFixture,
 ) -> None:
-    """The default cap cut it at 157 rows, dropping the USA (842); the tool's own cap does not."""
+    """The default cap cuts it at 102 rows, dropping the USA (842); the tool's own cap does not."""
     replay_fixture("get_world_share", "all_reporters_2023", match_params=["period"])
     text = await mcp_call_text(
         server, "comtrade_get_world_share", {"type_code": "C", "freq_code": "A", "period": "2023"}
@@ -3948,6 +3948,9 @@ async def test_one_period_for_every_reporter_reaches_an_agent_whole(
     assert len(payload["data"]) == payload["meta"]["total"] == 214
     assert 842 in {row["reporter_code"] for row in payload["data"]}
     assert len(text.encode()) <= tasks.MCP_CAPS["get_world_share"].max_bytes
+    cut = json.loads(cap_result(payload, ResultCap()))
+    assert len(cut["data"]) == 102, "the figure that CLAUDE.md and MCP_CAPS's comment give"
+    assert 842 not in {row["reporter_code"] for row in cut["data"]}
 
 
 def test_public_routes_end_to_end(replay_fixture: ReplayFixture) -> None:
