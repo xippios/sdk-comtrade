@@ -228,8 +228,10 @@ class TradeDataTarifflineRecord(UpstreamModel):
     no row carries ``refYear``, ``refMonth``, the ``isEstimated`` flags or the aggregation
     fields. Codes stay codes: ``partner2_code`` ``-1`` and ``mos_code`` ``"-1"`` stand as sent
     where the reporter records no second partner or mode of supply; ``meta.notes`` says that
-    the packaged lists lack them. The ``*_desc`` and ``*_iso`` fields came ``None`` in every
-    recorded row.
+    the packaged lists lack them. The ``*_desc`` and ``*_iso`` fields came ``None`` in the
+    recorded rows of ``get_tariffline_data_preview`` and of ``get_tariffline_data`` without
+    ``include_desc``; with it they came filled but ``cmd_desc`` (``docs/upstream/OBSERVED.md``,
+    "``includeDesc`` fills the names of the tariff lines").
 
     Every field is required: the schema has no ``required`` list, and all 34 are present in
     every recorded row, so a missing one is a ``ValidationError`` rather than a silent

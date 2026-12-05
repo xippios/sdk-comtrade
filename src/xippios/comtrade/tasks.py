@@ -1616,8 +1616,9 @@ async def list_codes_async(param: str) -> Result[list[CodeValue]]:
             ``ListofReferences.json`` for ``clCode``. ``"MIF"`` and ``"XIF"``
             (``flowCode``), ``"BE"`` and ``"TM"`` (``clCode``), ``typeCode``,
             ``breakdownMode`` and ``aggregateBy`` carry no words. ``mosCode`` lists
-            ``ModeOfSupply.json``'s ids, not proven parameter values (``data/v1/get``
-            refused ``"Mode 1"`` and accepted ``"0"`` and ``"1"``).
+            ``ModeOfSupply.json``'s ids, while ``mos_code`` takes ``"0"`` to ``"4"``, the
+            values that ``data/v1/get`` filtered by, where it refused ``"Mode 1"``, as the
+            list's note says.
     """
     request = validate_code_list(param)
     packaged = PackagedList.load(PACKAGE, param)

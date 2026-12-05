@@ -45,6 +45,13 @@ public issue:
   nor `partner_code`, or no `cmd_code`, which the Tools specs take: the tasks refuse it
   before it is sent, since UN Comtrade offers no count on the Tools to check a query's size
   first (https://github.com/xippios/sdk-comtrade/issues/72).
+- `period="recent"`, which the spec of `getWorldShare` lists: `get_world_share` refuses it
+  before it is sent, since UN Comtrade answered it with HTTP 500 on every try
+  (https://github.com/xippios/sdk-comtrade/issues/28).
+- The `clCode` `EBSDMX`, which the spec of `getTariffline` lists: `get_tariffline_data`
+  checks `cl_code` against the packaged `clCode` list, which lacks it, since `getDa` and both
+  Tools answered it with HTTP 400; no recording shows `getTariffline` answering it
+  (https://github.com/xippios/sdk-comtrade/issues/29).
 
 What the package adds is the count before `get_data`, the calls of 12 periods that
 `get_data` sends a longer list of periods in, joining their rows, the check of each code
@@ -300,8 +307,9 @@ of 400 rows or 150 KB, so one period for every reporter (214 rows for 2023) reac
 agent whole; its note says to narrow by `reporter_code` or `period`. A filter of several values
 takes a JSON array, `{"reporter_code": [757, 842]}`. `--http` serves streamable HTTP
 instead of stdio. `--split-periods PERIODS`, 1 to 120 and 24 by default, is the most periods
-one `comtrade_get_data` call takes, at most 5 keyed requests in 20 attempts at 24, two calls
-of 12; the setting holds for the whole process. The FastAPI router serves each task at
+one `comtrade_get_data` call takes; at 24, two calls of 12, it sends at most 4 keyed
+requests, the count and the data of each, and the classification file of a product code
+without the key; the setting holds for the whole process. The FastAPI router serves each task at
 `/comtrade/<task>`, as a `GET` with query parameters, or as a `POST` with a JSON body where
 the task takes a list.
 
