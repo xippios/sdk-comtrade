@@ -729,7 +729,8 @@ def _may_hold_more(rows: int, max_records: int | None) -> str | None:
     key reaches the tariff lines"). So an answer of ``max_records`` rows may hold less than the
     query, and so may one of ``RECORD_LIMIT``, the most UN Comtrade serves in one call, past
     which it cut the answers of ``data/v1/get`` without a word ("Over 100,000 records the
-    answer is cut without a word"; https://github.com/xippios/sdk-comtrade/issues/24).
+    answer is cut without a word"; https://github.com/xippios/sdk-comtrade/issues/24). The
+    note is that fact alone, one sentence, and says no more of what to do (conventions §4).
     """
     if max_records is not None:
         if rows < max_records:
@@ -742,9 +743,7 @@ def _may_hold_more(rows: int, max_records: int | None) -> str | None:
         return None
     return (
         f"UN Comtrade returned {rows:,} records, the most it serves in one call: the query may "
-        "hold more, cut without a word, and no count of UN Comtrade's tells how many. Narrow it "
-        "by period, partner or product code, or ask get_tariffline_availability "
-        f"{over_mcp('get_tariffline_availability')} how many records each dataset holds."
+        "hold more, cut without a word, and no count of UN Comtrade's tells how many."
     )
 
 
@@ -1625,8 +1624,9 @@ async def list_codes_async(param: str) -> Result[list[CodeValue]]:
     rows: list[CodeValue] = list(packaged.parse(PACKAGED_LISTS[param], source=SOURCE))
     meta = packaged.meta(SOURCE, request=request)
     if param in NOTED_LISTS and packaged.note:
+        # Through the constructor, so that core's check of each note reads them (conventions §4).
         left_out = [match.group() for match in LEFT_OUT.finditer(packaged.note)]
-        meta = meta.model_copy(update={"notes": left_out})
+        meta = ResultMeta(**meta.model_dump(exclude={"notes"}), notes=left_out)
     return Result(data=rows, meta=meta)
 
 
