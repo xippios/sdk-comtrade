@@ -4,6 +4,104 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/) (pre-1.0: breaking changes bump the minor).
 
+## [0.5.0] - 2026-12-05
+
+### Added
+
+- `DataAvailability`, `DataAvailabilityTariffline`, `MetadataNote` and `WorldShare` keep each
+  time as UN Comtrade prints it beside its reading, `first_released_text` beside
+  `first_released` and so on: upstream prints seven fractional digits, of which the
+  `datetime` keeps six. (sdk-core ADR-0060, https://github.com/xippios/sdk-comtrade/issues/99)
+- `get_tariffline_data` and `get_tariffline_availability` wrap UN Comtrade's keyed
+  `getTariffline` and `getDaTariffline`: the tariff lines as each reporter files them, up to
+  12 periods a call with `include_desc` and `max_records`, and their datasets with the
+  publication dates. No count comes first, since `countOnly` does not count tariff lines, so
+  `meta.total` stays `None`, an answer of `max_records` or 100,000 rows notes that the query
+  may hold more, and `cl_code="H6"`, answered with HTTP 500, is refused before the call.
+  (https://github.com/xippios/sdk-comtrade/issues/24)
+- `get_data_preview` and `get_tariffline_data_preview` wrap UN Comtrade's public `preview` and
+  `previewTariffline`: final data and tariff lines without a key, one period and one product
+  code a call and at most 500 records. A second period or product code is refused before the
+  call, naming the keyed task of the same data, `get_data` or `get_tariffline_data`, with its
+  MCP tool, and tariff lines come as `TradeDataTarifflineRecord`, the 34 fields of upstream's
+  schema. (https://github.com/xippios/sdk-comtrade/issues/23,
+  https://github.com/xippios/sdk-comtrade/issues/100)
+- `get_metadata_preview`, `get_data_availability_preview` and
+  `get_tariffline_availability_preview` wrap UN Comtrade's public `getMetadata`, `getDA` and
+  `getDATariffline` without a key, taking `reporter_code` and `period`, which upstream honours
+  there though its spec lists neither. The tariff-line datasets come as
+  `DataAvailabilityTariffline`, with `total_records` and `length_cmd_code`.
+  (https://github.com/xippios/sdk-comtrade/issues/25)
+- `list_trade_data_items()` lists what each column of the trade data means, the 50 rows of UN
+  Comtrade's `TradeDataItems.json` as packaged, with upstream's description and where each
+  column occurs, without a request. (https://github.com/xippios/sdk-comtrade/issues/27)
+- `get_data` takes up to 120 periods, 24 on the MCP server unless its `--split-periods` sets
+  another, and sends more than 12 in calls of 12, all counted before any is fetched and refused
+  above 100,000 records together. A call after the first that fails raises its error naming the
+  periods answered before it, and `meta.notes` names the periods that no row holds.
+  `aggregate_by` naming `period` and `max_records`, which one call alone answers, are refused
+  past 12 periods. (sdk-core ADR-0054, https://github.com/xippios/sdk-comtrade/issues/36)
+- `count_data` and `get_data` take `cmd_code="ALL"`, every product code of the
+  classification, which reads no classification file, as `"TOTAL"` reads none.
+  (https://github.com/xippios/sdk-comtrade/issues/76)
+- `get_data` takes `max_records`, upstream's `maxRecords`, the most rows it returns, from 1 to
+  100,000. The count still comes first and gives `meta.total`, a count above 100,000 is then
+  no refusal, and a note says that the rows are a sample of the query.
+  (https://github.com/xippios/sdk-comtrade/issues/26)
+- `count_data` and `get_data` take `mos_code`, upstream's `mosCode`, a service's mode of
+  supply: `"0"` to `"4"`, the values a recording shows filtering. Any other value is refused
+  before the call, `"Mode 1"` to `"Mode 4"` of `list_codes("mosCode")` among them, which
+  upstream answers with HTTP 400. (https://github.com/xippios/sdk-comtrade/issues/26)
+- `list_codes("freqCode")` names in `meta.notes` the row `Q` Quarterly of UN Comtrade's
+  `Frequency.json` that the list leaves out, one sentence, so a caller that the refusal of
+  `freq_code="Q"` sends to the list reads why no task takes it.
+  (https://github.com/xippios/sdk-comtrade/issues/81)
+
+### Changed
+
+- `comtrade_get_world_share`'s cap rises from 100 KB to 150 KB, so that one period for every
+  reporter still reaches an agent whole. (sdk-core ADR-0038,
+  https://github.com/xippios/sdk-comtrade/issues/99)
+- The notes of the packaged `clCode`, `flowCode` and `mosCode` lists say what each recorded
+  count showed, rows, no row, a refusal or HTTP 500, with its status and count: `BE`,
+  `EB10S`, `MIF` and `XIF` counted no row and stay unproven, the HS editions stay listed and
+  refused before the call, and `mos_code` takes `"0"` to `"4"`.
+  (https://github.com/xippios/sdk-comtrade/pull/95)
+- The nightly run of `live.yml` compares the packaged `freqCode` with UN Comtrade's
+  `Frequency.json`, cut to `A` and `M` as a refresh of the lists cuts it, so a change of
+  either row shows the morning after. The run sends one request more, without the key.
+  (https://github.com/xippios/sdk-comtrade/issues/79)
+
+### Breaking
+
+- `get_data` refuses a period listed twice before the call, naming it, in a list of any
+  length, `"2023"` and `2023` being one period: past 12 periods its calls would return its rows
+  twice. `count_data` sends a list as given.
+  (https://github.com/xippios/sdk-comtrade/issues/36)
+- `count_data`, `get_data`, `get_data_availability`, `get_metadata`, `get_trade_balance`,
+  `get_bilateral_data` and `get_world_share` refuse a month with `freq_code="A"` and a year
+  with `"M"` before the call, naming the frequency the period implies: UN Comtrade answers
+  either with no row. (https://github.com/xippios/sdk-comtrade/issues/31)
+- `count_data` and `get_data` refuse every HS edition from `cl_code="H0"` to `"H5"` before
+  the call and name `"HS"`, as they refuse `"H6"`: UN Comtrade answered each with HTTP 500
+  for a reporter in a year it used that edition, and counted none where it did not.
+  (https://github.com/xippios/sdk-comtrade/issues/29)
+- `get_world_share` refuses `period="recent"` before the call and asks for the periods: UN
+  Comtrade answered it with HTTP 500 on every try, with a reporter and without.
+  (https://github.com/xippios/sdk-comtrade/issues/28)
+- `count_data` and `get_data` refuse `cl_code="H6"` before the call and name `"HS"`, whose rows
+  carry the edition each reporter used in `classification_code`: UN Comtrade answered `H6`
+  with HTTP 500 on every try, which raised `UpstreamError` after four attempts.
+  (https://github.com/xippios/sdk-comtrade/issues/28)
+- `count_data`, `get_data`, `get_trade_balance` and `get_bilateral_data` check each
+  `cmd_code` against the classification file of `cl_code`, fetched without the key once per
+  process, and refuse a code that the file lacks, or a wildcard that begins none of its
+  codes, with `InvalidRequestError` naming the closest codes and `list_commodities`, before
+  the keyed call, where UN Comtrade answered such a code with a count of 0. `TOTAL` and `AG1`
+  to `AG6` read no file, and `BE` and `TM`, which have none, keep the check by shape.
+  (https://github.com/xippios/sdk-comtrade/issues/32,
+  https://github.com/xippios/sdk-core/issues/657)
+
 ## [0.4.0] - 2026-11-28
 
 ### Added
