@@ -21,7 +21,8 @@ OBSERVED = ROOT / "docs" / "upstream" / "OBSERVED.md"
 OPERATION = re.compile(
     r"`(?:data/v1/get(?:Da|Metadata|LiveUpdate|Tariffline|DaTariffline)?"
     r"|tools/v1/get(?:TradeBalance|BilateralData)"
-    r"|public/v1/get(?:ComtradeReleases|WorldShare)|files/v1/app/reference/[A-Za-z0-9]+\.json)`"
+    r"|public/v1/(?:get(?:ComtradeReleases|WorldShare|Metadata|DA|DATariffline)"
+    r"|preview(?:Tariffline)?)|files/v1/app/reference/[A-Za-z0-9]+\.json)`"
 )
 """An operation the package sends to, by its path as ``meta.endpoint`` names it, one that the
 recordings probed for a later wrapper, or a reference file by its own."""

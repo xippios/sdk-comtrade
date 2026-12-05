@@ -1,10 +1,11 @@
 """Live smoke tests, one per task, skipped unless XIPPIOS_LIVE_TESTS=1 (conventions §10).
 
 Every task has its live smoke test here. The keyed tasks spend calls of the key's daily 500;
-the public operations, ``get_comtrade_releases`` and ``get_world_share``, send no key, and
-``list_commodities`` fetches a public reference file without it, while ``list_reporters``,
-``list_partners``, ``list_codes`` and ``list_classifications`` answer from the packaged lists
-and send nothing. After a run, xippios-core's testing plugin prints the requests it sent in
+the public operations, ``get_comtrade_releases``, ``get_world_share`` and the five
+``_preview`` tasks, send no key, and ``list_commodities`` fetches a public reference file
+without it, while ``list_reporters``, ``list_partners``, ``list_codes``,
+``list_classifications`` and ``list_trade_data_items`` answer from the packaged lists and
+send nothing. After a run, xippios-core's testing plugin prints the requests it sent in
 one line, ``requests sent by the live run: <n>``: in the log of ``live.yml``, that line is
 the count a release cites (``/release-prep``), so this header states none.
 
@@ -253,3 +254,64 @@ async def test_get_world_share_live() -> None:
     assert isinstance(row.world_share, Decimal)
     assert 0 < row.world_share < 1
     assert row.first_released.tzinfo is None
+
+
+# The keyless tasks of 0.5.0: one request each, none with the key
+# (https://github.com/xippios/sdk-comtrade/issues/23, #25).
+
+
+async def test_get_data_preview_live() -> None:
+    """Keyless: Switzerland's 2023 exports to the World, the total row."""
+    result = await tasks.get_data_preview_async(**CH_EXPORTS_2023)
+    [row] = result.data
+    assert (row.reporter_code, row.partner_code, row.customs_code) == (757, 0, "C00")
+    assert isinstance(row.primary_value, Decimal)
+    assert row.primary_value > 0
+
+
+async def test_get_tariffline_data_preview_live() -> None:
+    """Keyless: Switzerland's 2023 imports of 090111 from Brazil, its tariff lines."""
+    result = await tasks.get_tariffline_data_preview_async(
+        "C", "A", "HS", reporter_code="757", period="2023", partner_code="76",
+        cmd_code="090111", flow_code="M",
+    )  # fmt: skip
+    assert result.data
+    assert all((row.reporter_code, row.partner_code) == (757, 76) for row in result.data)
+    assert all(isinstance(row.primary_value, Decimal) for row in result.data)
+
+
+async def test_get_metadata_preview_live() -> None:
+    """Keyless: Switzerland's 2023 dataset with its publication notes."""
+    result = await tasks.get_metadata_preview_async(
+        "C", "A", "HS", reporter_code="757", period="2023"
+    )
+    [dataset] = result.data
+    assert dataset.notes
+    assert all(isinstance(note.publication_date, datetime) for note in dataset.notes)
+
+
+async def test_get_data_availability_preview_live() -> None:
+    """Keyless: Switzerland's 2023 dataset."""
+    result = await tasks.get_data_availability_preview_async(
+        "C", "A", "HS", reporter_code="757", period="2023"
+    )
+    [dataset] = result.data
+    assert (dataset.reporter_code, dataset.period) == (757, 2023)
+    assert dataset.total_records > 0
+
+
+async def test_get_tariffline_availability_preview_live() -> None:
+    """Keyless: Switzerland's 2023 tariff-line dataset."""
+    result = await tasks.get_tariffline_availability_preview_async(
+        "C", "A", "HS", reporter_code="757", period="2023"
+    )
+    [dataset] = result.data
+    assert (dataset.reporter_code, dataset.period) == (757, 2023)
+    assert dataset.total_records > 0
+    assert dataset.length_cmd_code > 0
+
+
+async def test_list_trade_data_items_live() -> None:
+    """Answered from the packaged table, no request; ``LIVE_LISTS`` compares it with upstream's."""
+    result = await tasks.list_trade_data_items_async()
+    assert any(row.data_item == "primaryValue" for row in result.data)

@@ -7,23 +7,29 @@ answers already. The requests that earlier runs recorded are answered there and 
 list; ``REQUESTS`` holds those of the last run, answered by their own recordings, until a
 next run replaces them:
 
-- 4 with the key, the requests that ``get_data`` sends for Switzerland's exports to the World
-  over the 14 years ``SERIES_YEARS``, all goods, the total row (``breakdownMode=classic``), of
-  https://github.com/xippios/sdk-comtrade/issues/36: the counts of its two calls, the first
-  12 years and the last 2, then the data of each, in the order the task sends them. The
-  answers are the recordings that the task's replay over 14 years is served with.
+- 5 without the key, one for each keyless operation of the Public product that no task
+  wrapped before the run, each for a query that a keyed recording answers, so that the two
+  can be compared:
+  ``preview`` for Switzerland's 2023 exports to the World, all goods, and
+  ``previewTariffline`` for its 2023 imports of ``090111`` from Brazil
+  (https://github.com/xippios/sdk-comtrade/issues/23); the twins of ``getMetadata``,
+  ``getDA`` and ``getDATariffline`` for Switzerland's 2023, which settle whether each honours
+  ``reporterCode`` and ``period``, which the spec does not list
+  (https://github.com/xippios/sdk-comtrade/issues/25).
+- 1 without the key, the twin of ``getMetadata`` without a filter, the last, for its size:
+  the answer stays in the folder and is no fixture where it passes the fixtures' cap.
 
-That is ``LIMIT``, 4 requests: ``KEYED``, 4, with the key in ``COMTRADE_API_KEY``, which the
-run checks by name before it starts and never reads, and ``KEYLESS``, 0, without it. Each is
-sent by core's ``send_once`` through this package's client and its quota policy: once, never
-retried, never answered from the cache and never stored in it (sdk-core ADR-0066, decision
-3). So a run makes at most 4 attempts, all keyed. Each query is built as the package's
-wrappers build it, by their ``UPSTREAM_NAMES``, a count with ``countOnly=true`` after them.
+That is ``LIMIT``, 6 requests: ``KEYED``, 0, with the key, and ``KEYLESS``, 6, without it. A run
+that sends the key checks ``COMTRADE_API_KEY`` by name before it starts and never reads it;
+this one does not need it. Each request is sent by core's ``send_once`` through this
+package's client: once, never retried, never answered from the cache and never stored in it
+(sdk-core ADR-0066, decision 3). So a run makes at most 6 attempts, none keyed. Each query
+is built as the package's wrappers build it, by their ``UPSTREAM_NAMES``.
 
 The client spaces the starts of its requests 1.5 s apart, which leaves a request that
 follows a slow answer closer to it: an HTTP 429 was stored 0.26 s after the slow HTTP 500
-before it. So the run also waits ``PACE``, the client's 1.5 s, after each answer before it
-sends the next request.
+before it. So the run also waits ``PACE``, 3 s, twice the client's spacing, after each
+answer before it sends the next request.
 
 ``--keep DIR`` runs it once: each answer is written to DIR as it arrives, as the fixture
 ``<wrapper>/<case>.json`` that core's ``write_fixture`` lays out, so that a fixture the
@@ -31,12 +37,13 @@ package keeps is copied to ``tests/fixtures/`` as it stands, with its line in
 ``manifest.tsv``: its number, the issue it answers, the fixture, whether the key was sent,
 the status, the content type, the bytes, upstream's ``count``, the rows of ``data`` and the
 time it was recorded. The run stops after the answer that ends it, which it keeps: HTTP 429,
-HTTP 401, an HTTP 403 that names the quota, or a 5xx, but the HTTP 500 that a request
-probes (``Request.probes_500``), the answer that a value tried again drew before; no request
-of this run probes it. It stops at a failure in transit, at an answer it cannot keep and at
-``LIMIT``, and is not sent again: a folder that holds a manifest is refused. An empty answer
-and a refusal are answers, kept, and the run goes on. Run from the repository root, with the
-key in the environment::
+an HTTP 401 to a request sent with the key, an HTTP 403 that names the quota, or a 5xx, but
+the HTTP 500 that a request probes (``Request.probes_500``), the answer that a value tried
+again drew before; no request of this run probes it. It stops at a failure in transit, at an
+answer it cannot keep and at ``LIMIT``, and is not sent again: a folder that holds a manifest
+is refused. An empty answer and a refusal are answers, kept, and the run goes on, and so is an
+HTTP 401 or 403 to a request sent without the key, which says that its operation needs one.
+Run from the repository root; this run needs no key::
 
     uv run python scripts/record_values.py --keep .local/record-values
 """
@@ -55,10 +62,12 @@ from xippios.core import XippiosError
 from xippios.core.testing import fixture_from_response, fixture_path, send_once, write_fixture
 
 from xippios.comtrade._client import API_KEY_ENV, BASE_URL, RATE_LIMIT, client
+from xippios.comtrade.api import public
 from xippios.comtrade.api._query import upstream_query
-from xippios.comtrade.api.get import ENDPOINT as GET
-from xippios.comtrade.api.get import UPSTREAM_NAMES as GET_NAMES
-from xippios.comtrade.params import calls_of
+from xippios.comtrade.api.preview import ENDPOINT as PREVIEW
+from xippios.comtrade.api.preview import UPSTREAM_NAMES as PREVIEW_NAMES
+from xippios.comtrade.api.preview_tariffline import ENDPOINT as PREVIEW_TARIFFLINE
+from xippios.comtrade.api.preview_tariffline import UPSTREAM_NAMES as PREVIEW_TARIFFLINE_NAMES
 
 
 @dataclasses.dataclass(frozen=True)
@@ -66,11 +75,11 @@ class Request:
     """One request of a run and the fixture its answer is kept as.
 
     Attributes:
-        issue: The public issue of sdk-comtrade whose question the answer settles, e.g. 36.
+        issue: The public issue of sdk-comtrade whose question the answer settles, e.g. 23.
         wrapper: The fixture's directory, its operation's wrapper (conventions §10), e.g.
-            ``"get"``.
-        case: The fixture's name, e.g. ``"count_ch_exports_2010_to_2021_classic"``.
-        path: The request's path, e.g. ``"/data/v1/get/C/A/HS"``.
+            ``"preview"``, or ``"public_get_metadata"`` for a wrapper of ``api/public.py``.
+        case: The fixture's name, e.g. ``"ch_exports_2023"``.
+        path: The request's path, e.g. ``"/public/v1/preview/C/A/HS"``.
         params: Its query, in upstream's spelling and order.
         keyed: Whether the key is sent; the public operations go without it.
         settles: What its answer settles.
@@ -89,60 +98,83 @@ class Request:
     probes_500: bool = False
 
 
-CH_WORLD_EXPORTS = {
-    "reporter_code": "757",
-    "partner_code": "0",
-    "cmd_code": "TOTAL",
-    "flow_code": "X",
-    "breakdown_mode": "classic",
-}
-"""Switzerland's exports to the World, all goods, the total row alone: one row a year, the
-query of the recorded ``data/v1/get`` answer of 2023 (``ch_exports_2023_breakdown_mode_classic``)
-without its period."""
+CH_2023 = {"reporter_code": "757", "period": "2023"}
+"""Switzerland's 2023, the query of the recorded keyed answers of ``getMetadata``, ``getDa``
+and ``getDaTariffline``."""
 
-SERIES_YEARS = tuple(str(year) for year in range(2010, 2024))
-"""The 14 years of the series, 2010 to 2023: two calls, of 12 years and of 2."""
+CH_WORLD_EXPORTS = {**CH_2023, "partner_code": "0", "cmd_code": "TOTAL", "flow_code": "X"}
+"""Switzerland's 2023 exports to the World, all goods, the query of the recorded
+``data/v1/get`` answer ``ch_exports_2023``: one period and one product code, as a preview
+takes them."""
+
+CH_COFFEE_FROM_BRAZIL = {**CH_2023, "partner_code": "76", "cmd_code": "090111", "flow_code": "M"}
+"""Switzerland's 2023 imports of ``090111`` from Brazil, the query of the recorded
+``data/v1/getTariffline`` answer ``ch_coffee_imports_from_brazil_2023``."""
 
 
-def _series_request(call: Sequence[str | int], *, count: bool) -> Request:
-    """The keyed request of #36 that ``get_data`` sends for one call: its count, or its data."""
-    years = f"{call[0]}_to_{call[-1]}"
-    query = upstream_query(
-        GET_NAMES, **CH_WORLD_EXPORTS, period=",".join(str(period) for period in call)
-    )
+def _twin(wrapper: str, endpoint: str, case: str, query: dict[str, str], settles: str) -> Request:
+    """A keyless request of a twin of ``api/public.py``, its fixtures under ``public_<wrapper>``."""
     return Request(
-        36,
-        "get",
-        f"count_ch_exports_{years}_classic" if count else f"ch_exports_{years}_classic",
-        f"/{GET}/C/A/HS",
-        {**query, "countOnly": "true"} if count else query,
-        True,
-        f"{'the count' if count else 'the data'} of {call[0]} to {call[-1]}, one call of "
-        f"get_data over {len(SERIES_YEARS)} years",
+        25,
+        f"public_{wrapper}",
+        case,
+        f"/{endpoint}/C/A/HS",
+        upstream_query(public.UPSTREAM_NAMES, **query),
+        False,
+        settles,
     )
 
-
-CALLS = calls_of(list(SERIES_YEARS))
-"""The calls that ``get_data`` sends the 14 years in, as the package splits them."""
 
 REQUESTS: tuple[Request, ...] = (
-    *(_series_request(call, count=True) for call in CALLS),
-    *(_series_request(call, count=False) for call in CALLS),
-)
-"""Each request of a run, in the order ``get_data`` sends them: every count, then each data."""
+    Request(
+        23,
+        "preview",
+        "ch_exports_2023",
+        f"/{PREVIEW}/C/A/HS",
+        upstream_query(PREVIEW_NAMES, **CH_WORLD_EXPORTS),
+        False,
+        "what preview answers without the key, beside data/v1/get's rows of the query",
+    ),
+    Request(
+        23,
+        "preview_tariffline",
+        "ch_coffee_imports_from_brazil_2023",
+        f"/{PREVIEW_TARIFFLINE}/C/A/HS",
+        upstream_query(PREVIEW_TARIFFLINE_NAMES, **CH_COFFEE_FROM_BRAZIL),
+        False,
+        "what previewTariffline answers without the key, beside getTariffline's rows",
+    ),
+    _twin(
+        "get_metadata", public.GET_METADATA, "ch_2023", CH_2023,
+        "whether the twin of getMetadata honours reporterCode and period",
+    ),
+    _twin(
+        "get_da", public.GET_DA, "ch_2023", CH_2023,
+        "whether the twin of getDa honours reporterCode and period",
+    ),
+    _twin(
+        "get_da_tariffline", public.GET_DA_TARIFFLINE, "ch_2023", CH_2023,
+        "whether the twin of getDaTariffline honours reporterCode and period",
+    ),
+    _twin(
+        "get_metadata", public.GET_METADATA, "every_reporter_every_period", {},
+        "the size of getMetadata's answer without a filter",
+    ),
+)  # fmt: skip
+"""Each request of a run, in its order: the five operations, then the unfiltered size."""
 
-LIMIT = 4
+LIMIT = 6
 """The most requests a run sends, each once: ``REQUESTS``."""
 
-KEYED = 4
-"""The requests that send the key: all of them."""
+KEYED = 0
+"""The requests that send the key: none."""
 
-KEYLESS = 0
-"""The requests without the key: none, since ``data/v1/get`` takes the key."""
+KEYLESS = 6
+"""The requests without the key: all of them, since the Public product needs none."""
 
-PACE = 60 / RATE_LIMIT.per_minute
-"""The seconds the run waits after an answer before its next request: the client's 1.5 s,
-which its limiter counts from the start of the request before."""
+PACE = 2 * 60 / RATE_LIMIT.per_minute
+"""The seconds the run waits after an answer before its next request: 3 s, twice the
+client's 1.5 s, which its limiter counts from the start of the request before."""
 
 
 class Stop(Exception):
@@ -210,7 +242,7 @@ def ends_the_run(request: Request, response: httpx.Response) -> str | None:
     status = response.status_code
     if status == 429:
         return "HTTP 429, upstream's refusal of the pace"
-    if status == 401:
+    if status == 401 and request.keyed:
         return "HTTP 401, the key refused"
     if status == 403 and "quota" in response.text.lower():
         return "HTTP 403 naming the quota"
@@ -304,7 +336,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--keep", type=Path, required=True, help="run once, keeping every answer in this folder"
     )
     args = parser.parse_args(argv)
-    if API_KEY_ENV not in os.environ:
+    if KEYED and API_KEY_ENV not in os.environ:
         raise SystemExit(f"{API_KEY_ENV} is not set; nothing was sent")
     args.keep.mkdir(parents=True, exist_ok=True)
     try:

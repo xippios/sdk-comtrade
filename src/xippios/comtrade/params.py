@@ -13,7 +13,9 @@ against them, and the free-form ones by shape, before anything is sent (sdk-core
 ``validate_datasets`` does the same for ``data/v1/getDa`` and ``data/v1/getMetadata``,
 ``validate_trade_balance`` and ``validate_bilateral_data`` for the Tools operations
 ``tools/v1/getTradeBalance`` and ``tools/v1/getBilateralData``, ``validate_world_share``
-for ``public/v1/getWorldShare``.
+for ``public/v1/getWorldShare`` and ``validate_preview`` for ``public/v1/preview`` and
+``public/v1/previewTariffline``; the keyless twins of ``getMetadata``, ``getDa`` and
+``getDaTariffline`` take ``validate_datasets``.
 
 Several values of one filter are one argument, one code or a list of codes, and a text with
 a comma is refused; ``joined`` writes a list as the comma-separated text UN Comtrade takes
@@ -104,6 +106,7 @@ __all__ = [
     "validate_code_list",
     "validate_datasets",
     "validate_get",
+    "validate_preview",
     "validate_reference_category",
     "validate_trade_balance",
     "validate_world_share",
@@ -1013,7 +1016,10 @@ def validate_datasets(
     published_date_from: str | None = None,
     published_date_to: str | None = None,
 ) -> dict[str, Any]:
-    """Check the arguments of a ``data/v1/getDa`` or ``data/v1/getMetadata`` call.
+    """Check the arguments of a call of ``getDa``, ``getMetadata`` or a keyless twin.
+
+    The twins are ``public/v1/getMetadata``, ``public/v1/getDA`` and
+    ``public/v1/getDATariffline``, which take no publication dates.
 
     The same checks as ``validate_get`` for the parameters the two share with it, except
     that ``period`` takes more than 12 values (``getDa`` answered 13,
@@ -1044,6 +1050,88 @@ def validate_datasets(
         period=period,
         published_date_from=published_date_from,
         published_date_to=published_date_to,
+    )
+
+
+PREVIEW_PER_CALL = 1
+"""The periods and the product codes a preview takes per call: "Limited to 500 records and 1
+single period and product per call" (``docs/upstream/help/subscriptions.md``), and the spec
+of ``public/v1/preview`` says "Maximum 1 period for preview" and "Maximum 1 commodity code
+for preview"."""
+
+
+def _check_one(argument: str, value: Codes | None, what: str) -> None:
+    """Refuse a second period or product code: a preview takes ``PREVIEW_PER_CALL``."""
+    if value is None:
+        return
+    members = _members(argument, value)
+    if len(members) > PREVIEW_PER_CALL:
+        raise _refused(
+            f"{argument} lists {len(members)} {what}s; UN Comtrade's preview takes one a call",
+            f"Call it once for each {what}, or call get_data with the key.",
+        )
+
+
+def validate_preview(
+    type_code: str,
+    freq_code: str,
+    cl_code: str,
+    *,
+    reporter_code: Codes | None = None,
+    period: Codes | None = None,
+    partner_code: Codes | None = None,
+    partner2_code: Codes | None = None,
+    cmd_code: TextCodes | None = None,
+    flow_code: TextCodes | None = None,
+    customs_code: TextCodes | None = None,
+    mot_code: TextCodes | None = None,
+) -> dict[str, Any]:
+    """Check the arguments of a ``public/v1/preview`` or ``previewTariffline`` call.
+
+    ``validate_get``'s checks for the parameters they share, except that ``period`` and
+    ``cmd_code`` take one value each, ``PREVIEW_PER_CALL``, and that an HS edition, ``"H0"``
+    to ``"H6"``, is not refused: ``data/v1/get`` answered each with HTTP 500 where a reporter
+    used it ("An HS edition answers HTTP 500 where a reporter used it"), but no recording
+    shows a preview answering one, and the spec of both previews lists all seven. ``"ALL"``
+    is refused by shape, as every task but ``count_data`` and ``get_data`` refuses it, since
+    only ``data/v1/get`` was recorded answering it ("``cmdCode=ALL`` counts more than
+    ``TOTAL``"). Product codes are checked by shape; no classification file is fetched, since
+    a preview spends no call of the key's quota. Values are never rewritten, and the first
+    problem ends the checks.
+
+    Returns:
+        The arguments that are set, under the task's parameter names, in signature order.
+
+    Raises:
+        UnknownCode: A code that its packaged list or table lacks (conventions §5).
+        InvalidRequestError: Any other first problem, and that nothing was sent.
+    """
+    _check_list("type_code", type_code, "typeCode")
+    _check_list("freq_code", freq_code, "freqCode")
+    _check_list("cl_code", cl_code, "clCode")
+    _check_areas("reporter_code", reporter_code, "reporter")
+    _check_period(period, max_periods=None)
+    _check_one("period", period, "period")
+    _check_frequency(freq_code, period)
+    _check_areas("partner_code", partner_code, "partner")
+    _check_areas("partner2_code", partner2_code, "partner")
+    _check_cmd_code(cmd_code, cl_code)
+    _check_one("cmd_code", cmd_code, "product code")
+    _check_list("flow_code", flow_code, "flowCode")
+    _check_list("customs_code", customs_code, "customsCode")
+    _check_list("mot_code", mot_code, "motCode")
+    return _set(
+        type_code=type_code,
+        freq_code=freq_code,
+        cl_code=cl_code,
+        reporter_code=reporter_code,
+        period=period,
+        partner_code=partner_code,
+        partner2_code=partner2_code,
+        cmd_code=cmd_code,
+        flow_code=flow_code,
+        customs_code=customs_code,
+        mot_code=mot_code,
     )
 
 

@@ -1,0 +1,73 @@
+{
+  "recorded_at": "2026-12-04T23:25:52.171198Z",
+  "request": {
+    "body": null,
+    "body_base64": false,
+    "content_type": null,
+    "method": "GET",
+    "url": "https://comtradeapi.un.org/public/v1/getDA/C/A/HS?reporterCode=757&period=2023"
+  },
+  "response": {
+    "body": "{\"elapsedTime\":\"0.10 secs\",\"count\":1,\"data\":[{\"datasetCode\":20757202301202100,\"typeCode\":\"C\",\"freqCode\":\"A\",\"period\":2023,\"reporterCode\":757,\"reporterISO\":\"CHE\",\"reporterDesc\":\"Switzerland\",\"classificationCode\":\"H6\",\"classificationSearchCode\":\"HS\",\"isOriginalClassification\":true,\"isExtendedFlowCode\":false,\"isExtendedPartnerCode\":true,\"isExtendedPartner2Code\":false,\"isExtendedCmdCode\":true,\"isExtendedCustomsCode\":true,\"isExtendedMotCode\":true,\"totalRecords\":2530737,\"datasetChecksum\":1463323953,\"firstReleased\":\"2024-02-02T04:52:35.2166667\",\"lastReleased\":\"2024-06-07T17:13:50.5366667\"}],\"error\":\"\"}",
+    "body_base64": false,
+    "headers": [
+      [
+        "cache-control",
+        "no-store, no-cache"
+      ],
+      [
+        "pragma",
+        "no-cache"
+      ],
+      [
+        "content-type",
+        "application/json; charset=utf-8"
+      ],
+      [
+        "expires",
+        "Fri, 04 Dec 2026 23:25:53 GMT"
+      ],
+      [
+        "request-context",
+        "appId=cid-v1:993df4b0-3cc3-422a-8d3b-f9b8b3c00fa7"
+      ],
+      [
+        "x-frame-options",
+        "deny"
+      ],
+      [
+        "x-content-type-options",
+        "nosniff"
+      ],
+      [
+        "x-xss-protection",
+        "1;mode=block"
+      ],
+      [
+        "strict-transport-security",
+        "max-age=31536000;includeSubDomains"
+      ],
+      [
+        "content-security-policy",
+        "frame-src 'self'"
+      ],
+      [
+        "x-permitted-cross-domain-policies",
+        "none"
+      ],
+      [
+        "referrer-policy",
+        "no-referrer-when-downgrade"
+      ],
+      [
+        "permissions-policy",
+        "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
+      ],
+      [
+        "date",
+        "Fri, 04 Dec 2026 23:25:52 GMT"
+      ]
+    ],
+    "status": 200
+  }
+}
