@@ -308,10 +308,10 @@ Probe: 2026-10-23 and 2026-12-04, `data/v1/get` with `countOnly`; samples
 
 ### The free key reaches the tariff lines
 
-`data/v1/getTariffline` answered the free key with 47 rows of
-Switzerland's 2023 imports of `090111` from Brazil, each with `classificationCode` `H6`,
-`customsCode` `C01` and one of four modes of transport. With `countOnly=true` the same query
-counts 10, not 47: what that count counts is unexplained. `data/v1/getDaTariffline` answered
+`data/v1/getTariffline` answered the free key with 47 rows of Switzerland's 2023 imports of
+`090111` from Brazil, each with `classificationCode` `H6`, `customsCode` `C01`, `mosCode` `-1`
+and one of four modes of transport. With `countOnly=true` the same query counts 10, not 47:
+what that count counts is unexplained. `data/v1/getDaTariffline` answered
 Switzerland's 2023 as one dataset in `H6` of 2,955,451 records. Neither answered HTTP 403,
 which the spec gives `getTariffline` for a free key not on its allow-list ("User not
 allowed").
@@ -356,12 +356,15 @@ Probe: 2026-12-05, `data/v1/getTariffline`; sample
 
 A row of `data/v1/get` is about 900 bytes as sent, the envelope's share included: Switzerland's
 32 rows of 2023 are 28,843 bytes. One of `data/v1/getDa` is about 540, 169 rows in 91,029
-bytes, and one of `tools/v1/getBilateralData` about 1,400, 13 rows in 18,216 bytes.
+bytes, one of `tools/v1/getBilateralData` about 1,400, 13 rows in 18,216 bytes, and one of
+`data/v1/getTariffline` about 630, 47 rows in 29,665 bytes.
 
-Probe: 2026-10-23 and 2026-10-28, `data/v1/get`, `data/v1/getDa` and
-`tools/v1/getBilateralData`; samples `tests/fixtures/get/ch_exports_2023.json` and
-`tests/fixtures/get_da/all_reporters_2023.json`, recorded 2026-10-23, and
-`tests/fixtures/get_bilateral_data/ch_us_exports_13_periods.json`, recorded 2026-10-28.
+Probe: 2026-10-23, 2026-10-28 and 2026-12-04, `data/v1/get`, `data/v1/getDa`,
+`tools/v1/getBilateralData` and `data/v1/getTariffline`; samples
+`tests/fixtures/get/ch_exports_2023.json` and `tests/fixtures/get_da/all_reporters_2023.json`,
+recorded 2026-10-23, `tests/fixtures/get_bilateral_data/ch_us_exports_13_periods.json`,
+recorded 2026-10-28, and
+`tests/fixtures/get_tariffline/ch_coffee_imports_from_brazil_2023.json`, recorded 2026-12-04.
 
 ## Availability, metadata and the release pipeline
 

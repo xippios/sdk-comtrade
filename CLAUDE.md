@@ -40,9 +40,11 @@ and `_client.py` treats them so:
   `Retry-After`, each retry a call, and `policy` holds the next keyed call back until then.
   Offline tests skip the wait (core's plugin); a test marked `rate_limited` keeps it.
 - **500 calls per day.** Every keyed request counts against it, a `countOnly` count among
-  them, so `get_data` costs two calls, its count and its data, and `count_data` one; a
-  `get_data` within 300 s of `count_data` of the same query sends its data request alone,
-  since the cache answers its count. The client does not count calls. Over the quota API
+  them, so `get_data` costs two calls for each call of 12 periods, its count and its data,
+  `count_data` one and `get_tariffline_data`, which counts nothing first, one; a `get_data`
+  within 300 s of `count_data` of the same query sends its data request alone, since the
+  cache answers its count. A classification file that a product code is checked against is
+  fetched without the key. The client does not count calls. Over the quota API
   Management answers 403 "Out of call volume quota. Quota will be replenished in HH:MM:SS";
   `classify` maps a 403 that mentions a quota to `RateLimitError` with `retry_after`, and
   `policy`, `QuotaPolicy(limit_header=None, remaining_header=None, window=86400,
@@ -56,12 +58,24 @@ and `_client.py` treats them so:
 - **100,000 records per call.** Above it upstream cuts the answer without saying so ("Over
   100,000 records the answer is cut without a word"). `get_data` counts first by core's
   `fetch_counted`, raises core's `QueryTooLarge` before any data call and sets the count as
-  `meta.total`.
+  `meta.total`. With `max_records`, upstream's `maxRecords`, which no spec lists ("`maxRecords`
+  caps the rows"), the count still comes first and gives `meta.total`, a count above
+  100,000 is no refusal, and a note says that the rows are a sample. `get_tariffline_data`
+  cannot count first: `countOnly` counted 10 records for 47 tariff lines ("The free key
+  reaches the tariff lines"). So it sets no `meta.total`, and an answer of `RECORD_LIMIT`
+  rows, or of its `max_records`, carries a note that the query may hold more.
 - **12 periods per call.** `data/v1/get` and `tools/v1/getTradeBalance` refuse a 13th ("A
-  thirteenth period: HTTP 400"), so `params.validate_get` and `validate_trade_balance`
-  refuse it before the call; `validate_datasets`, of `data/v1/getDa` and
-  `data/v1/getMetadata`, and `validate_bilateral_data` take more, as `getDa` and
-  `getBilateralData` answer them.
+  thirteenth period: HTTP 400"), so `count_data` and `get_trade_balance` refuse it before the
+  call, and so does `get_tariffline_data`, one call, though no recording shows
+  `getTariffline` refusing it. `get_data` takes up to 120 periods, `errors.SERIES`, core's
+  `Ceiling` (sdk-core ADR-0054), and 24 on the MCP server, `MCP_SERIES_PERIODS`, unless its
+  `--split-periods` sets another from 1 to 120 through the hooks `tasks.mcp_add_options` and
+  `tasks.mcp_apply_options`. Past 12 it sends them in calls of 12 (`params.calls_of`) and
+  counts every call before it fetches any, so a total above 100,000 raises `QueryTooLarge`
+  before any data request, and it refuses a period listed twice, which two calls would
+  answer twice. `validate_datasets`, of `data/v1/getDa`, `data/v1/getMetadata` and
+  `data/v1/getDaTariffline`, and `validate_bilateral_data` take more, as `getDa` and
+  `getBilateralData` answer them; a preview takes one (`PREVIEW_PER_CALL`).
 - **Slow counts.** A broad count can outlast a minute ("A broad count can outlast a
   minute"), so the read timeout is 180 s (`READ_TIMEOUT`), and a timed-out attempt that core
   retries counts against the quota each time; so does each retry of a 5xx.
@@ -78,15 +92,18 @@ for 300 s (core's plugin clears every `MemoryCache` around each offline test); a
 `list_commodities` need no key and cost no quota; a reference fetch takes the 1.5 s pace
 alone, since `policy` neither holds back nor reads a request sent with `auth=None`.
 
-The public operations under `public/v1`, `getComtradeReleases` and `getWorldShare`
-(`docs/upstream/apidocs/public.json`, whose `security` is `[{}, apiKeyHeader, apiKeyQuery]`,
-a key optional, and whose `info` says "No subscription key required"), go through the same
-client with `auth=None` too: `get_comtrade_releases` and `get_world_share` send no key and
-spend no daily quota, and they take `RATE_LIMIT`'s pace (the Public tier allows 1 call per
-second) alone: a spent key quota does not hold them back, nor the reference files. No prefix
-of `CACHE_LIFETIMES` matches `public/v1`, so their answers stay out of the cache and a
-release calendar always comes from upstream. Their operationIds are opaque hex ids, so the
-wrappers are named after the paths (conventions §2). What they answer stands under "The
+The public operations under `public/v1` (`docs/upstream/apidocs/public.json`, whose
+`security` is `[{}, apiKeyHeader, apiKeyQuery]`, a key optional, and whose `info` says "No
+subscription key required"), `getComtradeReleases`, `getWorldShare`, the previews `preview`
+and `previewTariffline` and the twins `getMetadata`, `getDA` and `getDATariffline`, go
+through the same client with `auth=None` too: `get_comtrade_releases`, `get_world_share`
+and the five `_preview` tasks send no key and spend no daily quota, and they take
+`RATE_LIMIT`'s pace (the Public tier allows 1 call per second) alone: a spent key quota does
+not hold them back, nor the reference files. No prefix of `CACHE_LIFETIMES` matches
+`public/v1`, so their answers stay out of the cache and a release calendar always comes from
+upstream. Their operationIds are opaque hex ids, or restate the path, so the wrappers are
+named after the paths (conventions §2), and the three twins, whose names repeat those of the
+keyed wrappers, share `api/public.py` (`docs/layout.md`). What they answer stands under "The
 public operations" of `docs/upstream/OBSERVED.md`, and the package follows it so:
 
 - The release list fits the default MCP cap, so `get_comtrade_releases` has no cap of its
@@ -98,9 +115,17 @@ public operations" of `docs/upstream/OBSERVED.md`, and the package follows it so
 - `world_share` and the placeholder `0001-01-01T00:00:00` of an unavailable dataset are kept
   as sent, a `Decimal` and a naive datetime ("The shares and the placeholder of an
   unavailable dataset").
-- `period=recent` stays accepted, as the spec lists it and as `H6` stays, though upstream
-  answered it with HTTP 500 ("`period=recent` answers HTTP 500"): the client makes 4
-  attempts and raises `UpstreamError`.
+- `get_world_share` refuses `period="recent"`, which the spec lists, before the call
+  (`params.UNANSWERED_PERIODS`), since upstream answered it with HTTP 500 to every try
+  ("`period=recent` answers HTTP 500"; https://github.com/xippios/sdk-comtrade/issues/28).
+- A preview takes one period and one product code, `PREVIEW_PER_CALL`, as the Help Center
+  limits it, and checks product codes by shape alone, `ALL` refused. `preview` answered
+  Switzerland's exports to the World as the total row alone ("`preview` answers the total
+  row alone"), `previewTariffline` the rows that `getTariffline` answers the key
+  ("`previewTariffline` answers the rows of `getTariffline`"), and each twin, with
+  `reporterCode` and `period`, which its spec omits, what its keyed operation answers ("The
+  twins of `getMetadata`, `getDA` and `getDATariffline` honour `reporterCode` and
+  `period`"). Without either, `get_metadata_preview` answers about 5 MB.
 - `classify` reads a refusal's detail in both spellings, `ErrorMessage` and `errorMessage`,
   with a `Content-Type` and without ("A malformed period: HTTP 400 without a
   `Content-Type`").
@@ -124,7 +149,21 @@ against the declaration of its list in `codes.py` by core's `check`: the areas,
 `Frequency.json`. A list of codes is checked in its order,
 the arguments in theirs, and the first problem found is the refusal, which says that nothing
 was sent; the validators gather no list of problems
-(https://github.com/xippios/sdk-comtrade/issues/34).
+(https://github.com/xippios/sdk-comtrade/issues/34). Every task that takes `freq_code` and
+`period` refuses a month with `A` or a year with `M`, which upstream answers with no row
+(`params.UNANSWERED_FREQUENCIES`; https://github.com/xippios/sdk-comtrade/issues/31).
+
+A product code is checked by the shape of its classification's family, and then, by
+`count_data`, `get_data`, `get_trade_balance` and `get_bilateral_data`, against the
+classification file of `cl_code`, the file `list_commodities` lists, fetched without the key
+once per process, before the keyed call: a code the file lacks, or a wildcard that begins
+none of its codes, is refused naming the closest codes and that the file alone was asked for
+(`params.check_cmd_codes`; https://github.com/xippios/sdk-comtrade/issues/32), since
+upstream counts 0 for a code it does not have. `TOTAL` and `AG1` to `AG6` read no file, nor
+does `ALL`, every product code, which `count_data` and `get_data` alone take ("`cmdCode=ALL`
+counts more than `TOTAL`"), and `BE` and `TM` have none. The previews and
+`get_tariffline_data` check by shape alone: a tariff line's code has the digits of its
+reporter's dataset, `length_cmd_code`, which a classification file's codes need not have.
 
 The packaged lists carry upstream's words beside each value, under upstream's names, as
 `scripts/refresh_reference.py` fetched them, keyless, each list's `fetched` giving the time:
@@ -160,8 +199,11 @@ reaches an agent whole; its note says to narrow by `reporter_code` or `period`.
 When recording fixtures, budget the calls. The package client retries 429, 5xx and
 transport errors up to four attempts, each a keyed call ("The classification `H6` answers
 HTTP 500"), and a broad count outlasted the family's 60 s read timeout ("A broad count can
-outlast a minute"). Record with a one-attempt copy of the client, spaced at least 1.5 s
-apart, and never keep a body of many megabytes: narrow the query or use `maxRecords`. Replay
+outlast a minute"). `scripts/record_values.py` records what upstream answers to the values
+the package accepts: each request sent once through the package's client by core's
+`send_once`, never retried, `PACE`, 3 s, after each answer before the next, at most `LIMIT`
+requests, each answer kept with a row of its manifest, and its `REQUESTS` those of its last
+run. Never keep a body of many megabytes: narrow the query or use `maxRecords`. Replay
 tests always send a placeholder key, whatever the shell holds: core's plugin pins it, for
 each secret variable of `_client.ENV_VARS`. A new recording that shows what the snapshot
 does not state brings its note to `docs/upstream/OBSERVED.md`, which ends with its probe.
@@ -175,19 +217,36 @@ follows it so:
   the row with `partner2_code` 0, `customs_code` `C00` and `mot_code` 0 is the total
   ("`breakdownMode` `plus` is the default"). The `-2` and `GG` of `aggregate_by` are kept as
   sent ("`aggregateBy` answers `-2` and `GG`").
-- `mosCode` is no parameter of the tasks: it filters, but not by the codes of
-  `ModeOfSupply.json` ("`mosCode` filters, though no spec lists it";
+- `count_data` and `get_data` take `mos_code`, `"0"` to `"4"`, the values a recording shows
+  filtering (`params.FILTERING_MOS_CODES`), and refuse any other before the call,
+  `ModeOfSupply.json`'s `Mode 1` to `Mode 4` among them, which upstream refused with HTTP 400
+  ("`mosCode` filters, though no spec lists it";
   https://github.com/xippios/sdk-comtrade/issues/26).
-- `H6` stays a valid `cl_code`, as `ListofReferences.json` lists it, though the spec's enum
-  on `data/v1/get` lacks it ("The classification `H6` answers HTTP 500"), and a count of 0
-  proves no code: `get_data` answers it with an empty list and a note ("A code that upstream
-  does not have counts 0").
+- `count_data` and `get_data` refuse every HS edition, `cl_code` `H0` to `H6`, before the
+  call, naming `HS` (`params.UNANSWERED_CL_CODES`), since each answered HTTP 500 where a
+  reporter used it ("The classification `H6` answers HTTP 500", "An HS edition answers HTTP
+  500 where a reporter used it"); the rows of `HS` carry the edition each reporter used.
+  `get_tariffline_data` refuses `H6` so (`UNANSWERED_TARIFFLINE_CL_CODES`, "The
+  classification `H6` answers HTTP 500 on the tariff lines"). A count of 0 proves no code:
+  `get_data` answers it with an empty list and a note ("A code that upstream does not have
+  counts 0").
 - `get_metadata` takes `reporter_code` and `period`, which the spec omits ("`getMetadata`
   honours `reporterCode` and `period`"), and `get_data_availability` more than 12 periods
   ("`getDa` answers one dataset for each reporter and period").
 - `get_live_update` returns no `meta.total`, since upstream's `count` is not its rows'
   number, and reads its four times strictly in their three formats ("`getLiveUpdate`: 50
   rows and a `count` of 174", "`getLiveUpdate`: four times in three formats").
+- `get_tariffline_data` takes the arguments of `get_data` but `aggregate_by` and
+  `breakdown_mode`, which `getTariffline` does not list, and `mos_code`, a mode of supply of
+  services, where `getTariffline` takes goods alone and its rows carry `mosCode` `-1` ("The
+  free key reaches the tariff lines"): `include_desc` fills the names of the rows but
+  `cmd_desc` ("`includeDesc` fills the names of the tariff lines"), and `max_records` caps
+  them ("`maxRecords` caps the tariff lines").
+  `get_tariffline_availability` takes the arguments of `get_data_availability`, the
+  publication dates among them ("`getDaTariffline` takes the publication dates"). The spec
+  answers `getTariffline` with HTTP 403 "User not allowed" for a free key not on its
+  allow-list, which `classify` leaves to core's `AuthError`; the package's free key reached
+  both operations.
 
 The two Tools operations (`docs/upstream/apidocs/comtradeTools.json`, both marked
 "EXPERIMENTAL - USE SPARINGLY") are `get_trade_balance` and `get_bilateral_data`. What they
@@ -213,12 +272,12 @@ note.
 
 No MCP tool is paged. The client keeps core's bound of 8 MiB a body, `cache_max_bytes`,
 and an answer of `get_data` can pass it, 100,000 rows of about 900 bytes; about 15,600 rows
-of `getDa` and 6,000 of `getBilateralData` pass it too ("The size of a row"), and the
-package bounds neither answer under that. A continuation past the bound would send its data
-request again, a keyed call of the daily 500, while the cache answers `get_data`'s count
-within its 300 s, so `get_data`, `get_data_availability` and `get_bilateral_data` stay
-unpaged, as conventions §8 leave a tool whose answer can pass the bound (sdk-core ADR-0061,
-decision 9).
+of `getDa`, 6,000 of `getBilateralData` and 13,300 of `getTariffline` pass it too ("The
+size of a row"), and the package bounds none of these answers under that. A continuation
+past the bound would send its data request again, a keyed call of the daily 500, while the
+cache answers `get_data`'s count within its 300 s, so `get_data`, `get_data_availability`,
+`get_bilateral_data` and `get_tariffline_data` stay unpaged, as conventions §8 leave a tool
+whose answer can pass the bound (sdk-core ADR-0061, decision 9).
 
 ## Layout
 
@@ -272,7 +331,7 @@ where it changes them.
 Core's testing plugin counts the live run's requests and prints them in the log of
 `live.yml` as `requests sent by the live run: <n>`, the count a release cites, and
 `tests/test_live.py` states none. Its keyed tasks spend calls of the key's daily quota; the
-public operations, `list_commodities` and core's nightly comparison of the nine packaged
+public operations, `list_commodities` and core's nightly comparison of the ten packaged
 lists and tables of `LIVE_LISTS` send no key, and the other list tasks answer from the
 packaged lists without a request. A Basic Individual key allows 500 calls a day.
 
