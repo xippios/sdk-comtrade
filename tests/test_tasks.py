@@ -84,6 +84,7 @@ from xippios.comtrade.models import (
     DataAvailabilityTarifflineResponse,
     LiveUpdateRecord,
     MetadataDataset,
+    MetadataNote,
     PartnerArea,
     ReferenceCode,
     Reporter,
@@ -1659,6 +1660,21 @@ async def test_the_list_that_the_refusal_of_q_names_says_why_q_is_left_out(
     assert not respx_mock.calls
 
 
+def test_list_codes_has_core_check_the_notes_it_takes_from_a_list_s_note(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``list_codes`` builds its meta through ``ResultMeta``'s constructor, so core's check that
+    a note is a sentence reads the notes it takes from a packaged list's note and refuses a
+    blank one, where a copy of the meta would keep it unread (conventions §4;
+    https://github.com/xippios/sdk-comtrade/issues/101).
+
+    The pattern that finds a blank note is an input of the test, not an answer from UN Comtrade.
+    """
+    monkeypatch.setattr(tasks, "LEFT_OUT", re.compile(r" "))
+    with pytest.raises(PydanticValidationError, match="a note is a sentence about the answer"):
+        tasks.list_codes("freqCode")
+
+
 def test_no_generated_module_repeats_the_packaged_lists() -> None:
     """``list_codes`` returns each packaged list with upstream's words: the one copy of it.
 
@@ -2091,8 +2107,8 @@ async def test_no_tool_is_paged_while_its_answer_can_pass_the_cache_bound(
     ``get_data`` can hold 100,000 rows of about 900 bytes, so a continuation past the bound
     would send its data request again, while the cache keeps its count for 300 s:
     conventions §8 leave such a tool unpaged (sdk-core ADR-0061, decision 9). The default
-    cap cuts the datasets of every reporter for one period at 108 of 169 rows, and its note
-    says to narrow the query.
+    cap cuts the datasets of every reporter for one period at 92 of 169 rows, each with its
+    times as printed beside their readings, and its note says to narrow the query.
     """
     assert config.cache_max_bytes == 8 * 1024 * 1024
     assert not [name for name, cap in tasks.MCP_CAPS.items() if cap.paged]
@@ -2103,7 +2119,7 @@ async def test_no_tool_is_paged_while_its_answer_can_pass_the_cache_bound(
     every_reporter = {"type_code": "C", "freq_code": "A", "cl_code": "HS", "period": "2023"}
     first = await mcp_call(server, "comtrade_get_data_availability", every_reporter)
     assert first["note"] == (
-        "showing 108 of 169 rows (cap: 200 rows or 65536 bytes); narrow the query to see the rest"
+        "showing 92 of 169 rows (cap: 200 rows or 65536 bytes); narrow the query to see the rest"
     )
     assert datasets.call_count == 1
 
@@ -2961,10 +2977,12 @@ async def test_dataset_tools_end_to_end(replay_fixture: ReplayFixture) -> None:
     [dataset] = availability["data"]
     assert dataset["dataset_code"] == 20757202301202100
     assert dataset["first_released"] == "2024-02-02T04:52:35.216666"
+    assert dataset["first_released_text"] == "2024-02-02T04:52:35.2166667"
     assert availability["meta"]["endpoint"] == "data/v1/getDa"
     metadata = await mcp_call(server, "comtrade_get_metadata", query)
     assert metadata["data"][0]["notes"][0]["import_conv_factor"] == 1.11256298
     assert metadata["data"][0]["notes"][1]["publication_date_short"] == "2024-06-07"
+    assert metadata["data"][0]["notes"][1]["publication_date_text"] == "2024-06-07T18:14:53.4327411"
     live = await mcp_call(server, "comtrade_get_live_update", {})
     assert len(live["data"]) == 50
     assert live["data"][0]["started_at"] == "2026-10-22T21:27:39Z"
@@ -3696,6 +3714,61 @@ def test_world_shares_release_times_are_get_das(fixtures_dir: Path) -> None:
     )  # fmt: skip
 
 
+PRINTED_TIMES: list[tuple[type[UpstreamModel], tuple[str, ...], dict[str, str]]] = [
+    (DataAvailability, ("get_da", "public_get_da"),
+     {"first_released": "firstReleased", "last_released": "lastReleased"}),
+    (DataAvailabilityTariffline, ("get_da_tariffline", "public_get_da_tariffline"),
+     {"first_released": "firstReleased", "last_released": "lastReleased"}),
+    (MetadataNote, ("get_metadata", "public_get_metadata"),
+     {"publication_date": "publicationDate"}),
+    (WorldShare, ("get_world_share",),
+     {"first_released": "firstReleased", "last_released": "lastReleased", "created": "created",
+      "updated": "updated"}),
+]  # fmt: skip
+"""Each model that reads a time UN Comtrade prints with up to seven fractional digits, the
+recordings that answer it and its times, each by its field and its upstream name."""
+
+
+def _recorded_records(fixtures_dir: Path, wrapper: str) -> Iterator[dict[str, Any]]:
+    """Each record of every recording of ``wrapper`` answered with HTTP 200, as upstream sent
+    it: a dataset's or a row's, and for ``getMetadata`` each note of a dataset."""
+    for path in sorted((fixtures_dir / wrapper).glob("*.json")):
+        response = load_fixture(path).response
+        if response.status != 200:
+            continue
+        for row in json.loads(response.body or "")["data"]:
+            yield from row.get("notes", [row])
+
+
+@pytest.mark.parametrize(
+    ("model", "wrappers", "times"),
+    PRINTED_TIMES,
+    ids=[model.__name__ for model, *_ in PRINTED_TIMES],
+)
+def test_each_time_keeps_its_printed_text_beside_its_reading(
+    fixtures_dir: Path, model: type[UpstreamModel], wrappers: tuple[str, ...], times: dict[str, str]
+) -> None:
+    """UN Comtrade prints these times with up to seven fractional digits, of which a
+    ``datetime`` keeps six, so each reading stands beside its text as upstream printed it,
+    ``<stem>_text``, in every recorded record (conventions §3; sdk-core ADR-0060, decision 1;
+    https://github.com/xippios/sdk-comtrade/issues/99).
+
+    Each recorded record below is an input of the test, not an answer from UN Comtrade.
+    """
+    records = [
+        record for wrapper in wrappers for record in _recorded_records(fixtures_dir, wrapper)
+    ]
+    assert records
+    printed = []
+    for record in records:
+        read = model.model_validate(record)
+        for name, upstream in times.items():
+            printed.append(record[upstream])
+            assert getattr(read, f"{name}_text") == record[upstream]
+            assert getattr(read, name) == datetime.fromisoformat(record[upstream])
+    assert any(re.search(r"\.\d{7}$", text) for text in printed), "a time of seven digits"
+
+
 def test_world_share_for_every_reporter(replay_fixture: ReplayFixture) -> None:
     route = replay_fixture("get_world_share", "all_reporters_2023", match_params=["period"])
     result = tasks.get_world_share("C", "A", period="2023")
@@ -3841,6 +3914,7 @@ async def test_public_tools_end_to_end(replay_fixture: ReplayFixture) -> None:
     [row] = share["data"]
     assert row["world_share"] == 0.01651852126450239
     assert row["first_released"] == "2024-02-02T04:52:35.216666"
+    assert row["created_text"] == "2024-05-13T21:12:45.5666667"
     assert share["meta"]["endpoint"] == "public/v1/getWorldShare"
     assert share["meta"]["published_at"] is None
     refused = await mcp_call_text(
@@ -3850,9 +3924,10 @@ async def test_public_tools_end_to_end(replay_fixture: ReplayFixture) -> None:
 
 
 def test_world_share_has_a_cap_of_its_own() -> None:
-    """sdk-core ADR-0038: one period for every reporter (214 rows, 88.5 KB) reaches an agent."""
+    """sdk-core ADR-0038: one period for every reporter (214 rows, 131 KB with each time's
+    printed text beside its reading) reaches an agent."""
     cap = tasks.MCP_CAPS["get_world_share"]
-    assert (cap.max_rows, cap.max_bytes) == (400, 100_000)
+    assert (cap.max_rows, cap.max_bytes) == (400, 150_000)
     assert cap.note is not None
     assert "reporter_code" in cap.note
     assert "period" in cap.note
@@ -5237,6 +5312,38 @@ def test_a_preview_refuses_a_second_period_or_product_code_before_the_call(
     assert not respx_mock.calls
 
 
+KEYED_TWINS = {"get_data_preview": "get_data", "get_tariffline_data_preview": "get_tariffline_data"}
+"""Each preview and the keyed task of its own operation, which takes more than one period and
+product code a call."""
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("task", list(PREVIEWS))
+@pytest.mark.parametrize(
+    ("argument", "value", "what"),
+    [("period", ["2022", "2023"], "period"), ("cmd_code", ["0901", "090111"], "product code")],
+)
+async def test_a_preview_s_refusal_names_the_keyed_task_of_its_own_operation_and_its_tool(
+    task: str, argument: str, value: list[str], what: str, respx_mock: respx.MockRouter
+) -> None:
+    """A preview refused for a second period or product code sends the caller to the keyed
+    task of the same data, ``get_data`` or ``get_tariffline_data``, and names its MCP tool,
+    in Python and over MCP (conventions §8; https://github.com/xippios/sdk-comtrade/issues/100).
+    """
+    keyed = KEYED_TWINS[task]
+    advice = (
+        f"Call it once for each {what}, or call {keyed} (over MCP, the tool comtrade_{keyed}) "
+        "with the key."
+    )
+    query = {**PREVIEWS[task], argument: value}
+    with pytest.raises(InvalidRequestError) as info:
+        getattr(tasks, task)(**query)
+    assert str(info.value).endswith(advice)
+    refused = await mcp_call_text(server, f"comtrade_{task}", query)
+    assert refused.endswith(advice)
+    assert not respx_mock.calls
+
+
 @pytest.mark.parametrize("task", list(PREVIEWS))
 def test_a_preview_takes_one_period_and_one_product_code_as_a_list(
     task: str, respx_mock: respx.MockRouter
@@ -5444,7 +5551,8 @@ def test_an_answer_of_the_most_records_a_call_serves_may_be_cut(
     """An answer that reaches ``RECORD_LIMIT`` rows may be cut: UN Comtrade serves at most
     100,000 records a call and cut ``data/v1/get``'s answers there without a word ("Over
     100,000 records the answer is cut without a word"), which no count foresees for tariff
-    lines, so a note says so.
+    lines, so a note says so, in one sentence: the fact alone, no advice (conventions §4;
+    https://github.com/xippios/sdk-comtrade/issues/101).
 
     The limit of 47 records is an input of the test, not an answer from UN Comtrade.
     """
@@ -5452,12 +5560,11 @@ def test_an_answer_of_the_most_records_a_call_serves_may_be_cut(
     replay_fixture("get_tariffline", "ch_coffee_imports_from_brazil_2023")
     result = tasks.get_tariffline_data(**CH_COFFEE_FROM_BRAZIL_2023)
     assert len(result.data) == 47
-    assert (
+    [cut] = [note for note in result.meta.notes if note.startswith("UN Comtrade returned")]
+    assert cut == (
         "UN Comtrade returned 47 records, the most it serves in one call: the query may hold "
-        "more, cut without a word, and no count of UN Comtrade's tells how many. Narrow it by "
-        "period, partner or product code, or ask get_tariffline_availability (over MCP, the "
-        "tool comtrade_get_tariffline_availability) how many records each dataset holds."
-    ) in result.meta.notes
+        "more, cut without a word, and no count of UN Comtrade's tells how many."
+    )
 
 
 def test_get_tariffline_data_refuses_h6_which_upstream_answered_with_http_500(
@@ -5541,6 +5648,10 @@ def test_get_tariffline_availability_lists_the_tariff_line_datasets_with_the_key
     [dataset] = result.data
     assert isinstance(dataset, DataAvailabilityTariffline)
     assert (dataset.total_records, dataset.length_cmd_code) == (2_955_451, 6)
+    assert (dataset.first_released_text, dataset.first_released) == (
+        "2024-02-02T04:55:14.0933333", datetime(2024, 2, 2, 4, 55, 14, 93333),
+    )  # fmt: skip
+    assert dataset.last_released_text == "2024-06-07T17:07:48.0633333"
     replay_fixture("public_get_da_tariffline", "ch_2023")
     assert tasks.get_tariffline_availability_preview(**CH_2023_DATASETS).data == [dataset]
 
