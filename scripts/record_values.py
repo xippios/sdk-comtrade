@@ -7,24 +7,21 @@ answers already. The requests that earlier runs recorded are answered there and 
 list; ``REQUESTS`` holds those of the last run, answered by their own recordings, until a
 next run replaces them:
 
-- 5 without the key, one for each keyless operation of the Public product that no task
-  wrapped before the run, each for a query that a keyed recording answers, so that the two
-  can be compared:
-  ``preview`` for Switzerland's 2023 exports to the World, all goods, and
-  ``previewTariffline`` for its 2023 imports of ``090111`` from Brazil
-  (https://github.com/xippios/sdk-comtrade/issues/23); the twins of ``getMetadata``,
-  ``getDA`` and ``getDATariffline`` for Switzerland's 2023, which settle whether each honours
-  ``reporterCode`` and ``period``, which the spec does not list
-  (https://github.com/xippios/sdk-comtrade/issues/25).
-- 1 without the key, the twin of ``getMetadata`` without a filter, the last, for its size:
-  the answer stays in the folder and is no fixture where it passes the fixtures' cap.
+- 4 with the key, on the two tariff-line operations that a task wraps
+  (https://github.com/xippios/sdk-comtrade/issues/24): ``getTariffline`` for Switzerland's
+  2023 imports of ``090111`` from Brazil, the query of its recorded answer of 47 rows, with
+  ``includeDesc``, for what it fills, and with ``maxRecords=5``, for whether it caps the
+  rows; ``getDaTariffline`` for Switzerland's datasets published in 2024, the query of the
+  recorded ``getDa`` answer, for whether the publication dates filter; and last the tariff
+  lines of the first query in the edition ``H6``, which ``data/v1/get`` answered with HTTP 500
+  for Switzerland's 2023, an answer this request probes and keeps.
 
-That is ``LIMIT``, 6 requests: ``KEYED``, 0, with the key, and ``KEYLESS``, 6, without it. A run
-that sends the key checks ``COMTRADE_API_KEY`` by name before it starts and never reads it;
-this one does not need it. Each request is sent by core's ``send_once`` through this
-package's client: once, never retried, never answered from the cache and never stored in it
-(sdk-core ADR-0066, decision 3). So a run makes at most 6 attempts, none keyed. Each query
-is built as the package's wrappers build it, by their ``UPSTREAM_NAMES``.
+That is ``LIMIT``, 4 requests: ``KEYED``, 4, with the key, and ``KEYLESS``, 0, without it. A run
+that sends the key checks ``COMTRADE_API_KEY`` by name before it starts and never reads it.
+Each request is sent by core's ``send_once`` through this package's client: once, never
+retried, never answered from the cache and never stored in it (sdk-core ADR-0066, decision 3).
+So a run makes at most 4 attempts, each a call of the key's daily quota. Each query is built
+as the package's wrappers build it, by their ``UPSTREAM_NAMES``.
 
 The client spaces the starts of its requests 1.5 s apart, which leaves a request that
 follows a slow answer closer to it: an HTTP 429 was stored 0.26 s after the slow HTTP 500
@@ -38,12 +35,14 @@ package keeps is copied to ``tests/fixtures/`` as it stands, with its line in
 the status, the content type, the bytes, upstream's ``count``, the rows of ``data`` and the
 time it was recorded. The run stops after the answer that ends it, which it keeps: HTTP 429,
 an HTTP 401 to a request sent with the key, an HTTP 403 that names the quota, or a 5xx, but
-the HTTP 500 that a request probes (``Request.probes_500``), the answer that a value tried
-again drew before; no request of this run probes it. It stops at a failure in transit, at an
+the HTTP 500 that a request probes (``Request.probes_500``), the answer that a value drew
+before: the request of ``H6`` probes it. It stops at a failure in transit, at an
 answer it cannot keep and at ``LIMIT``, and is not sent again: a folder that holds a manifest
 is refused. An empty answer and a refusal are answers, kept, and the run goes on, and so is an
-HTTP 401 or 403 to a request sent without the key, which says that its operation needs one.
-Run from the repository root; this run needs no key::
+HTTP 403 that names no quota, such as the "User not allowed" that the spec gives
+``getTariffline`` for a free key not on its allow-list, and an HTTP 401 or 403 to a request
+sent without the key, which says that its operation needs one. Run from the repository root,
+with ``COMTRADE_API_KEY`` set::
 
     uv run python scripts/record_values.py --keep .local/record-values
 """
@@ -62,12 +61,11 @@ from xippios.core import XippiosError
 from xippios.core.testing import fixture_from_response, fixture_path, send_once, write_fixture
 
 from xippios.comtrade._client import API_KEY_ENV, BASE_URL, RATE_LIMIT, client
-from xippios.comtrade.api import public
 from xippios.comtrade.api._query import upstream_query
-from xippios.comtrade.api.preview import ENDPOINT as PREVIEW
-from xippios.comtrade.api.preview import UPSTREAM_NAMES as PREVIEW_NAMES
-from xippios.comtrade.api.preview_tariffline import ENDPOINT as PREVIEW_TARIFFLINE
-from xippios.comtrade.api.preview_tariffline import UPSTREAM_NAMES as PREVIEW_TARIFFLINE_NAMES
+from xippios.comtrade.api.get_da_tariffline import ENDPOINT as GET_DA_TARIFFLINE
+from xippios.comtrade.api.get_da_tariffline import UPSTREAM_NAMES as GET_DA_TARIFFLINE_NAMES
+from xippios.comtrade.api.get_tariffline import ENDPOINT as GET_TARIFFLINE
+from xippios.comtrade.api.get_tariffline import UPSTREAM_NAMES as GET_TARIFFLINE_NAMES
 
 
 @dataclasses.dataclass(frozen=True)
@@ -75,11 +73,12 @@ class Request:
     """One request of a run and the fixture its answer is kept as.
 
     Attributes:
-        issue: The public issue of sdk-comtrade whose question the answer settles, e.g. 23.
+        issue: The public issue of sdk-comtrade whose question the answer settles, e.g. 24.
         wrapper: The fixture's directory, its operation's wrapper (conventions §10), e.g.
-            ``"preview"``, or ``"public_get_metadata"`` for a wrapper of ``api/public.py``.
-        case: The fixture's name, e.g. ``"ch_exports_2023"``.
-        path: The request's path, e.g. ``"/public/v1/preview/C/A/HS"``.
+            ``"get_tariffline"``, or ``"public_get_metadata"`` for a wrapper of
+            ``api/public.py``.
+        case: The fixture's name, e.g. ``"ch_published_2024"``.
+        path: The request's path, e.g. ``"/data/v1/getDaTariffline/C/A/HS"``.
         params: Its query, in upstream's spelling and order.
         keyed: Whether the key is sent; the public operations go without it.
         settles: What its answer settles.
@@ -98,79 +97,69 @@ class Request:
     probes_500: bool = False
 
 
-CH_2023 = {"reporter_code": "757", "period": "2023"}
-"""Switzerland's 2023, the query of the recorded keyed answers of ``getMetadata``, ``getDa``
-and ``getDaTariffline``."""
-
-CH_WORLD_EXPORTS = {**CH_2023, "partner_code": "0", "cmd_code": "TOTAL", "flow_code": "X"}
-"""Switzerland's 2023 exports to the World, all goods, the query of the recorded
-``data/v1/get`` answer ``ch_exports_2023``: one period and one product code, as a preview
-takes them."""
-
-CH_COFFEE_FROM_BRAZIL = {**CH_2023, "partner_code": "76", "cmd_code": "090111", "flow_code": "M"}
+CH_COFFEE_FROM_BRAZIL = {
+    "reporter_code": "757", "period": "2023", "partner_code": "76", "cmd_code": "090111",
+    "flow_code": "M",
+}  # fmt: skip
 """Switzerland's 2023 imports of ``090111`` from Brazil, the query of the recorded
-``data/v1/getTariffline`` answer ``ch_coffee_imports_from_brazil_2023``."""
+``data/v1/getTariffline`` answer ``ch_coffee_imports_from_brazil_2023``, 47 rows."""
+
+CH_PUBLISHED_2024 = {
+    "reporter_code": "757", "published_date_from": "2024-01-01",
+    "published_date_to": "2024-12-31",
+}  # fmt: skip
+"""Switzerland's datasets published in 2024, the query of the recorded ``data/v1/getDa``
+answer ``ch_published_2024``."""
 
 
-def _twin(wrapper: str, endpoint: str, case: str, query: dict[str, str], settles: str) -> Request:
-    """A keyless request of a twin of ``api/public.py``, its fixtures under ``public_<wrapper>``."""
+def _tariff_lines(
+    case: str, settles: str, *, cl_code: str = "HS", probes_500: bool = False, **added: Any
+) -> Request:
+    """A keyed request of ``getTariffline`` for the coffee of ``CH_COFFEE_FROM_BRAZIL``."""
     return Request(
-        25,
-        f"public_{wrapper}",
-        case,
-        f"/{endpoint}/C/A/HS",
-        upstream_query(public.UPSTREAM_NAMES, **query),
-        False,
+        24,
+        "get_tariffline",
+        f"ch_coffee_imports_from_brazil_2023_{case}",
+        f"/{GET_TARIFFLINE}/C/A/{cl_code}",
+        upstream_query(GET_TARIFFLINE_NAMES, **CH_COFFEE_FROM_BRAZIL, **added),
+        True,
         settles,
+        probes_500,
     )
 
 
 REQUESTS: tuple[Request, ...] = (
-    Request(
-        23,
-        "preview",
-        "ch_exports_2023",
-        f"/{PREVIEW}/C/A/HS",
-        upstream_query(PREVIEW_NAMES, **CH_WORLD_EXPORTS),
-        False,
-        "what preview answers without the key, beside data/v1/get's rows of the query",
+    _tariff_lines(
+        "include_desc", "what includeDesc fills on getTariffline", include_desc=True
+    ),
+    _tariff_lines(
+        "max_records_5", "whether maxRecords caps the rows of getTariffline", max_records=5
     ),
     Request(
-        23,
-        "preview_tariffline",
-        "ch_coffee_imports_from_brazil_2023",
-        f"/{PREVIEW_TARIFFLINE}/C/A/HS",
-        upstream_query(PREVIEW_TARIFFLINE_NAMES, **CH_COFFEE_FROM_BRAZIL),
-        False,
-        "what previewTariffline answers without the key, beside getTariffline's rows",
+        24,
+        "get_da_tariffline",
+        "ch_published_2024",
+        f"/{GET_DA_TARIFFLINE}/C/A/HS",
+        upstream_query(GET_DA_TARIFFLINE_NAMES, **CH_PUBLISHED_2024),
+        True,
+        "whether the publication dates filter the datasets of getDaTariffline",
     ),
-    _twin(
-        "get_metadata", public.GET_METADATA, "ch_2023", CH_2023,
-        "whether the twin of getMetadata honours reporterCode and period",
-    ),
-    _twin(
-        "get_da", public.GET_DA, "ch_2023", CH_2023,
-        "whether the twin of getDa honours reporterCode and period",
-    ),
-    _twin(
-        "get_da_tariffline", public.GET_DA_TARIFFLINE, "ch_2023", CH_2023,
-        "whether the twin of getDaTariffline honours reporterCode and period",
-    ),
-    _twin(
-        "get_metadata", public.GET_METADATA, "every_reporter_every_period", {},
-        "the size of getMetadata's answer without a filter",
+    _tariff_lines(
+        "cl_code_h6", "whether getTariffline answers the edition H6 or HTTP 500",
+        cl_code="H6", probes_500=True,
     ),
 )  # fmt: skip
-"""Each request of a run, in its order: the five operations, then the unfiltered size."""
+"""Each request of a run, in its order: the two variants of tariff lines, the datasets, then
+the edition ``H6``, whose HTTP 500 the run keeps."""
 
-LIMIT = 6
+LIMIT = 4
 """The most requests a run sends, each once: ``REQUESTS``."""
 
-KEYED = 0
-"""The requests that send the key: none."""
+KEYED = 4
+"""The requests that send the key: all of them, since the Comtrade product needs one."""
 
-KEYLESS = 6
-"""The requests without the key: all of them, since the Public product needs none."""
+KEYLESS = 0
+"""The requests without the key: none."""
 
 PACE = 2 * 60 / RATE_LIMIT.per_minute
 """The seconds the run waits after an answer before its next request: 3 s, twice the

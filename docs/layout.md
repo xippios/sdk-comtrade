@@ -32,11 +32,12 @@ src/xippios/comtrade/
                    its own text
   api/             one module per operation, named after it, or after its path where the
                    operationId is opaque: get (get and get_count_only, data/v1/get),
-                   get_da, get_metadata, get_live_update, get_trade_balance,
-                   get_bilateral_data, get_comtrade_releases, get_world_share, preview,
-                   preview_tariffline; public, the service module of the twins get_metadata,
-                   get_da and get_da_tariffline of public/v1; reference, the public reference
-                   files; _query, the query strings in upstream's spelling
+                   get_da, get_metadata, get_live_update, get_tariffline, get_da_tariffline,
+                   get_trade_balance, get_bilateral_data, get_comtrade_releases,
+                   get_world_share, preview, preview_tariffline; public, the service module
+                   of the twins get_metadata, get_da and get_da_tariffline of public/v1;
+                   reference, the public reference files; _query, the query strings in
+                   upstream's spelling
   params.py        also PACKAGED_TABLES, CL_CODES_FROM_SPEC, TOOLS_FLOW_CODES, RECENT and
                    classification_files(); what the recordings of scripts/record_values.py
                    settle: UNANSWERED_FREQUENCIES, UNANSWERED_CL_CODES, UNANSWERED_PERIODS,

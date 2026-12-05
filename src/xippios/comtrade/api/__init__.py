@@ -10,7 +10,8 @@ the payload, with the time the answer was retrieved, which a task hands to its
 own. The reference is the snapshot in ``docs/upstream/``. ``public`` is the module of the
 Public product's keyless twins of ``data/v1/getMetadata``, ``data/v1/getDa`` and
 ``data/v1/getDaTariffline``, whose wrappers carry the names of those operations' wrappers
-(conventions §2): ``api.public.get_metadata`` beside ``api.get_metadata``.
+(conventions §2): ``api.public.get_metadata`` beside ``api.get_metadata`` and
+``api.public.get_da_tariffline`` beside ``api.get_da_tariffline``.
 """
 
 from xippios.comtrade.api import public
@@ -18,8 +19,10 @@ from xippios.comtrade.api.get import get, get_count_only
 from xippios.comtrade.api.get_bilateral_data import get_bilateral_data
 from xippios.comtrade.api.get_comtrade_releases import get_comtrade_releases
 from xippios.comtrade.api.get_da import get_da
+from xippios.comtrade.api.get_da_tariffline import get_da_tariffline
 from xippios.comtrade.api.get_live_update import get_live_update
 from xippios.comtrade.api.get_metadata import get_metadata
+from xippios.comtrade.api.get_tariffline import get_tariffline
 from xippios.comtrade.api.get_trade_balance import get_trade_balance
 from xippios.comtrade.api.get_world_share import get_world_share
 from xippios.comtrade.api.preview import preview
@@ -32,8 +35,10 @@ __all__ = [
     "get_comtrade_releases",
     "get_count_only",
     "get_da",
+    "get_da_tariffline",
     "get_live_update",
     "get_metadata",
+    "get_tariffline",
     "get_trade_balance",
     "get_world_share",
     "preview",
