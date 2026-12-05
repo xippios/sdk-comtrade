@@ -1089,11 +1089,15 @@ def validate_preview(
     """Check the arguments of a ``public/v1/preview`` or ``previewTariffline`` call.
 
     ``validate_get``'s checks for the parameters they share, except that ``period`` and
-    ``cmd_code`` take one value each, ``PREVIEW_PER_CALL``, and that neither a classification
-    nor a product code is refused for what ``data/v1/get`` answered: no recording shows a
-    preview answering ``H6`` or ``ALL``. Product codes are checked by shape; no classification
-    file is fetched, since a preview spends no call of the key's quota. Values are never
-    rewritten, and the first problem ends the checks.
+    ``cmd_code`` take one value each, ``PREVIEW_PER_CALL``, and that an HS edition, ``"H0"``
+    to ``"H6"``, is not refused: ``data/v1/get`` answered each with HTTP 500 where a reporter
+    used it ("An HS edition answers HTTP 500 where a reporter used it"), but no recording
+    shows a preview answering one, and the spec of both previews lists all seven. ``"ALL"``
+    is refused by shape, as every task but ``count_data`` and ``get_data`` refuses it, since
+    only ``data/v1/get`` was recorded answering it ("``cmdCode=ALL`` counts more than
+    ``TOTAL``"). Product codes are checked by shape; no classification file is fetched, since
+    a preview spends no call of the key's quota. Values are never rewritten, and the first
+    problem ends the checks.
 
     Returns:
         The arguments that are set, under the task's parameter names, in signature order.
