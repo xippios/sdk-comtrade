@@ -561,22 +561,25 @@ class SlowUpstream(BaseHTTPRequestHandler):
     """A server on this machine that answers each request after ``SLOW`` seconds, keeping when
     each arrived and when its answer went out.
 
-    NOT RECORDED: its answer, ``{"count": 0, "data": []}``, is of no shape UN Comtrade sends
-    (conventions §10, kind 5).
+    NOT RECORDED at these requests: each is answered with the recorded answer of
+    ``data/v1/get`` to Switzerland's 2023 exports to North Korea (408), which counts 0, its
+    status, headers and body as recorded; the test asserts only when each request was sent
+    (conventions §10, kind 3).
     """
 
+    answer: ClassVar[FixtureResponse] = recorded("get", "ch_kp_exports_2023_totals")
     arrived: ClassVar[list[float]] = []
     answered: ClassVar[list[float]] = []
 
     def do_GET(self) -> None:
         self.arrived.append(time.monotonic())
         time.sleep(SLOW)
-        body = b'{"count": 0, "data": []}'
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
+        self.send_response_only(self.answer.status)
+        for name, value in self.answer.headers:
+            self.send_header(name, value)
+        self.send_header("Content-Length", str(len(self.answer.content)))
         self.end_headers()
-        self.wfile.write(body)
+        self.wfile.write(self.answer.content)
         self.wfile.flush()
         self.answered.append(time.monotonic())
 
