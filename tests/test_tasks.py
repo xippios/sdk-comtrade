@@ -172,17 +172,17 @@ def test_the_key_is_the_one_variable_and_the_tool_set_takes_what_tasks_declares(
     assert "comtrade_list_" in tasks.MCP_INSTRUCTIONS
 
 
-TWENTY = [
+TWENTY_TWO = [
     "count_data", "get_bilateral_data", "get_comtrade_releases", "get_data",
     "get_data_availability", "get_data_availability_preview", "get_data_preview",
-    "get_live_update", "get_metadata", "get_metadata_preview",
-    "get_tariffline_availability_preview", "get_tariffline_data_preview", "get_trade_balance",
-    "get_world_share", "list_classifications", "list_codes", "list_commodities",
-    "list_partners", "list_reporters", "list_trade_data_items",
+    "get_live_update", "get_metadata", "get_metadata_preview", "get_tariffline_availability",
+    "get_tariffline_availability_preview", "get_tariffline_data", "get_tariffline_data_preview",
+    "get_trade_balance", "get_world_share", "list_classifications", "list_codes",
+    "list_commodities", "list_partners", "list_reporters", "list_trade_data_items",
 ]  # fmt: skip
 """The tasks: UN Comtrade's operations that the package wraps, and the lists it packages; the
-five keyless ``_preview`` tasks and ``list_trade_data_items`` joined in 0.5.0
-(https://github.com/xippios/sdk-comtrade/issues/23, #25, #27)."""
+five keyless ``_preview`` tasks, ``list_trade_data_items`` and the two keyed tasks of tariff
+lines joined in 0.5.0 (https://github.com/xippios/sdk-comtrade/issues/23, #25, #27, #24)."""
 
 LEFT = [
     "get_bilateral_flows", "get_commodity_series", "get_mirror_flows", "get_top_partners",
@@ -203,7 +203,7 @@ async def test_no_task_fixes_filters_sorts_ranks_or_cuts_for_the_caller() -> Non
     import xippios.comtrade
     from xippios.comtrade import models, params
 
-    assert tasks.__all__ == TWENTY
+    assert tasks.__all__ == TWENTY_TWO
     gone = {
         xippios.comtrade: LEFT,
         tasks: [*LEFT, *(f"{name}_async" for name in LEFT)],
@@ -217,7 +217,7 @@ async def test_no_task_fixes_filters_sorts_ranks_or_cuts_for_the_caller() -> Non
         assert not {"reporter", "partner"} & set(inspect.signature(task).parameters), task
     async with Client(server) as client:
         served = sorted(tool.name for tool in (await client.list_tools()).tools)
-    assert served == [f"comtrade_{name}" for name in TWENTY]
+    assert served == [f"comtrade_{name}" for name in TWENTY_TWO]
 
 
 # Switzerland (reporter 757 in Reporters.json) exports to the World in 2023, all products.
@@ -3900,7 +3900,6 @@ def test_public_routes_end_to_end(replay_fixture: ReplayFixture) -> None:
 
 
 NOT_WRAPPED_YET: dict[int, tuple[str, ...]] = {
-    24: ("data/v1/getTariffline", "data/v1/getDaTariffline"),
     43: ("data/v1/getSUV", "data/v1/getTradeMatrix", "data/v1/getMBS", "public/v1/getMBS"),
     44: (
         "bulk/v1/get",
@@ -3933,8 +3932,8 @@ def _spec_operations() -> list[str]:
 
 def test_the_readme_scope_names_every_operation_once() -> None:
     """The README's ``## Scope`` names each of the 29 operations of UN Comtrade's five API
-    products once, by its path: the thirteen that the package wraps, the five keyless ones of
-    the Public product among them, and each that it does not
+    products once, by its path: the fifteen that the package wraps, the five keyless ones of
+    the Public product and the two of tariff lines among them, and each that it does not
     wrap yet in a bullet with its public issue. Each documented choice of a wrapped operation
     that a caller cannot make stands in a bullet of its own with its public issue,
     ``format`` of the Help Center, and so does the two Tools tasks'
@@ -3959,12 +3958,17 @@ def test_the_readme_scope_names_every_operation_once() -> None:
             "get_bilateral_data",
             "preview",
             "preview_tariffline",
+            "get_tariffline",
+            "get_da_tariffline",
         )
     } | {api.public.GET_METADATA, api.public.GET_DA, api.public.GET_DA_TARIFFLINE}
     not_wrapped = {operation for names in NOT_WRAPPED_YET.values() for operation in names}
     assert len(operations) == len(set(operations)) == 29
     assert set(operations) == wrapped | not_wrapped
-    assert len(wrapped) == 13
+    assert len(wrapped) == 15
+    words = " ".join(scope.split())
+    assert "the package wraps fifteen of the 29 operations" in words
+    assert "The fourteen operations that no task wraps yet" in words
     assert not wrapped & not_wrapped
     spans = re.findall(r"`([^`\n]+)`", scope)
     for operation in operations:
@@ -3977,6 +3981,7 @@ def test_the_readme_scope_names_every_operation_once() -> None:
         assert f"{issue}{number})" in bullet, number
     (bullet,) = [item for item in bullets if "`format`" in item]
     assert f"{issue}45)" in bullet
+    assert not [item for item in bullets if f"{issue}24)" in item], "both are wrapped"
     assert not [item for item in bullets if "`maxRecords`" in item]
     (tools,) = [item for item in bullets if "`get_trade_balance`" in item]
     for name in ("`get_bilateral_data`", "`reporter_code`", "`partner_code`", "`cmd_code`"):
@@ -5311,3 +5316,282 @@ async def test_the_keyless_tools_end_to_end(replay_fixture: ReplayFixture) -> No
     assert datasets["data"][0]["length_cmd_code"] == 6
     items = await mcp_call(server, "comtrade_list_trade_data_items", {})
     assert len(items["data"]) == 50
+
+
+# With the key: the tariff lines and their datasets (https://github.com/xippios/sdk-comtrade/issues/24).
+
+PLACEHOLDER = "placeholder-for-fixture-replay"
+"""The key that core's plugin pins for every offline test."""
+
+
+def test_get_tariffline_data_answers_the_tariff_lines_with_the_key(
+    replay_fixture: ReplayFixture, fixtures_dir: Path
+) -> None:
+    """``data/v1/getTariffline`` answered the free key with 47 tariff lines, the rows that the
+    keyless preview answered for the query, in another order: one keyed request, no count
+    before it, and no ``meta.total``."""
+    route = replay_fixture("get_tariffline", "ch_coffee_imports_from_brazil_2023")
+    result = tasks.get_tariffline_data(**CH_COFFEE_FROM_BRAZIL_2023)
+    [sent] = [call.request for call in route.calls]
+    assert sent.url.path == "/data/v1/getTariffline/C/A/HS"
+    assert sent.headers[KEY] == PLACEHOLDER
+    assert "countOnly" not in sent.url.params
+    assert sent_query(route) == recorded_query(
+        load_fixture(fixtures_dir / "get_tariffline" / "ch_coffee_imports_from_brazil_2023.json")
+    )
+    assert result.meta.endpoint == "data/v1/getTariffline"
+    assert result.meta.request == CH_COFFEE_FROM_BRAZIL_2023
+    assert result.meta.total is None
+    assert result.meta.published_at is None
+    assert result.meta.names["partner_code"] == {"76": "Brazil"}
+    assert len(result.data) == 47
+    assert all(isinstance(row, TradeDataTarifflineRecord) for row in result.data)
+    assert {row.classification_code for row in result.data} == {"H6"}
+    assert not [note for note in result.meta.notes if note.startswith("UN Comtrade returned")]
+    replay_fixture("preview_tariffline", "ch_coffee_imports_from_brazil_2023")
+    preview = tasks.get_tariffline_data_preview(**CH_COFFEE_FROM_BRAZIL_2023)
+    assert sorted(row.model_dump_json() for row in result.data) == sorted(
+        row.model_dump_json() for row in preview.data
+    )
+
+
+def test_get_tariffline_data_counts_nothing_first(fixtures_dir: Path) -> None:
+    """``countOnly`` on ``getTariffline`` counted 10 records for the query that answered 47
+    rows, so no count of UN Comtrade's tells the rows of a query of tariff lines: no task
+    counts them, and ``get_tariffline_data``'s description says why it refuses no query
+    above 100,000 records before the call (https://github.com/xippios/sdk-comtrade/issues/24)."""
+    counted = load_fixture(
+        fixtures_dir / "get_tariffline" / "count_ch_coffee_imports_from_brazil_2023.json"
+    )
+    assert "countOnly=true" in counted.request.url
+    assert json.loads(counted.response.body or "")["count"] == 10
+    rows = _recorded_rows(fixtures_dir, "get_tariffline", "ch_coffee_imports_from_brazil_2023")
+    assert len(rows) == 47
+    assert "count_tariffline_data" not in tasks.__all__
+    description, _, _ = (inspect.getdoc(tasks.get_tariffline_data) or "").partition("\n\nArgs:")
+    words = " ".join(description.split())
+    assert "No count comes first: ``countOnly`` counted 10 records for a query of 47 rows" in words
+    assert "an answer of 100,000 rows may be cut" in words
+
+
+def test_include_desc_fills_the_names_of_the_tariff_lines(
+    replay_fixture: ReplayFixture, fixtures_dir: Path
+) -> None:
+    """With ``includeDesc`` the 47 rows carry the names and ISO codes of their codes, and every
+    other field as without it; ``cmdDesc`` alone stays null."""
+    route = replay_fixture(
+        "get_tariffline", "ch_coffee_imports_from_brazil_2023_include_desc",
+        match_params=["includeDesc"],
+    )  # fmt: skip
+    result = tasks.get_tariffline_data(**CH_COFFEE_FROM_BRAZIL_2023, include_desc=True)
+    assert sent_query(route)["includeDesc"] == "true"
+    assert result.meta.request == {**CH_COFFEE_FROM_BRAZIL_2023, "include_desc": True}
+    assert len(result.data) == 47
+    named = {
+        (row.reporter_desc, row.reporter_iso, row.partner_desc, row.partner_iso, row.flow_desc,
+         row.customs_desc, row.partner2_desc, row.qty_unit_abbr, row.alt_qty_unit_abbr)
+        for row in result.data
+    }  # fmt: skip
+    assert named == {
+        ("Switzerland", "CHE", "Brazil", "BRA", "Import", "Clearance for home use", "N/A", "kg",
+         "kg")
+    }  # fmt: skip
+    assert {(row.mot_code, row.mot_desc) for row in result.data} == {
+        (1000, "Air"), (2200, "Inland waterway"), (3100, "Railway"), (3200, "Road"),
+    }  # fmt: skip
+    assert {row.cmd_desc for row in result.data} == {None}
+
+    def unnamed(case: str) -> list[str]:
+        rows = _recorded_rows(fixtures_dir, "get_tariffline", case)
+        named = ("Desc", "ISO", "Abbr")
+        return sorted(
+            json.dumps({k: v for k, v in row.items() if not k.endswith(named)}) for row in rows
+        )
+
+    assert unnamed("ch_coffee_imports_from_brazil_2023_include_desc") == unnamed(
+        "ch_coffee_imports_from_brazil_2023"
+    )
+
+
+def test_max_records_caps_the_tariff_lines_and_a_note_says_more_may_match(
+    replay_fixture: ReplayFixture, fixtures_dir: Path
+) -> None:
+    """``maxRecords=5`` answered 5 of the 47 rows: the task takes it as ``max_records``, and
+    since no count says whether the query holds more, a note says that it may."""
+    route = replay_fixture(
+        "get_tariffline", "ch_coffee_imports_from_brazil_2023_max_records_5",
+        match_params=["maxRecords"],
+    )  # fmt: skip
+    result = tasks.get_tariffline_data(**CH_COFFEE_FROM_BRAZIL_2023, max_records=5)
+    assert sent_query(route)["maxRecords"] == "5"
+    assert result.meta.request == {**CH_COFFEE_FROM_BRAZIL_2023, "max_records": 5}
+    assert result.meta.total is None
+    assert len(result.data) == 5
+    whole = _recorded_rows(fixtures_dir, "get_tariffline", "ch_coffee_imports_from_brazil_2023")
+    capped = _recorded_rows(
+        fixtures_dir, "get_tariffline", "ch_coffee_imports_from_brazil_2023_max_records_5"
+    )
+    assert all(row in whole for row in capped)
+    assert (
+        "UN Comtrade returned 5 records, the most that max_records=5 asks for: the query may "
+        "hold more, and no count of UN Comtrade's tells how many."
+    ) in result.meta.notes
+
+
+def test_an_answer_of_the_most_records_a_call_serves_may_be_cut(
+    replay_fixture: ReplayFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An answer that reaches ``RECORD_LIMIT`` rows may be cut: UN Comtrade serves at most
+    100,000 records a call and cut ``data/v1/get``'s answers there without a word ("Over
+    100,000 records the answer is cut without a word"), which no count foresees for tariff
+    lines, so a note says so.
+
+    The limit of 47 records is an input of the test, not an answer from UN Comtrade.
+    """
+    monkeypatch.setattr(tasks, "RECORD_LIMIT", 47)
+    replay_fixture("get_tariffline", "ch_coffee_imports_from_brazil_2023")
+    result = tasks.get_tariffline_data(**CH_COFFEE_FROM_BRAZIL_2023)
+    assert len(result.data) == 47
+    assert (
+        "UN Comtrade returned 47 records, the most it serves in one call: the query may hold "
+        "more, cut without a word, and no count of UN Comtrade's tells how many. Narrow it by "
+        "period, partner or product code, or ask get_tariffline_availability (over MCP, the "
+        "tool comtrade_get_tariffline_availability) how many records each dataset holds."
+    ) in result.meta.notes
+
+
+def test_get_tariffline_data_refuses_h6_which_upstream_answered_with_http_500(
+    fixtures_dir: Path, respx_mock: respx.MockRouter
+) -> None:
+    """``getTariffline`` answered Switzerland's 2023 in ``H6``, the edition it reported in,
+    with HTTP 500, as ``data/v1/get`` did, so the task refuses ``H6`` before the call and names
+    ``"HS"``, whose rows carry ``classification_code`` ``"H6"``."""
+    failed = load_fixture(
+        fixtures_dir / "get_tariffline" / "ch_coffee_imports_from_brazil_2023_cl_code_h6.json"
+    )
+    assert failed.response.status == 500
+    assert "/data/v1/getTariffline/C/A/H6?" in failed.request.url
+    with pytest.raises(InvalidRequestError) as info:
+        tasks.get_tariffline_data(**{**CH_COFFEE_FROM_BRAZIL_2023, "cl_code": "H6"})
+    assert str(info.value) == (
+        "cl_code 'H6' is answered with HTTP 500 by UN Comtrade's data/v1/getTariffline. Nothing "
+        "was sent. Ask for 'HS' instead: its rows name the edition each reporter used in "
+        "classification_code."
+    )
+    assert not respx_mock.calls
+
+
+def test_the_tariff_line_tasks_take_the_arguments_of_their_operations() -> None:
+    """``get_tariffline_data`` takes those of ``get_data`` but ``aggregate_by`` and
+    ``breakdown_mode``, which ``getTariffline``'s spec does not list, and ``mos_code``, a
+    service's mode of supply, where its spec takes goods alone; ``get_tariffline_availability``
+    those of ``get_data_availability``."""
+    data = list(inspect.signature(tasks.get_data).parameters)
+    lines = list(inspect.signature(tasks.get_tariffline_data).parameters)
+    assert lines == [
+        name for name in data if name not in {"aggregate_by", "breakdown_mode", "mos_code"}
+    ]
+    assert list(inspect.signature(tasks.get_tariffline_availability).parameters) == list(
+        inspect.signature(tasks.get_data_availability).parameters
+    )
+
+
+@pytest.mark.parametrize(
+    ("arguments", "fragment"),
+    [
+        ({"period": FOURTEEN_YEARS[:13]}, "period lists 13 periods; UN Comtrade takes at most 12"),
+        ({"cmd_code": "ALL"}, "cmd_code 'ALL' is not a HS product code"),
+        ({"cmd_code": "09011a"}, "cmd_code '09011a' is not a HS product code"),
+        ({"reporter_code": "756"}, "756 is not a reporter_code in the packaged Reporters list"),
+        ({"period": "202301"}, "period '202301' is a month, which implies freq_code 'M'"),
+        ({"max_records": 0}, "max_records 0 is not a number of rows from 1 to 100,000"),
+        ({"cl_code": "XX"}, "'XX' is not a cl_code in the packaged clCode list"),
+    ],
+)
+def test_get_tariffline_data_checks_its_arguments_before_the_call(
+    arguments: dict[str, Any], fragment: str, respx_mock: respx.MockRouter
+) -> None:
+    """Every argument is checked before the keyed call, as ``get_data``'s are, up to 12
+    periods, one call's; ``"ALL"`` is refused by shape, as by every task but ``count_data``
+    and ``get_data``, since only ``data/v1/get`` was recorded answering it. Product codes are
+    checked by shape alone, and no classification file is fetched."""
+    with pytest.raises(InvalidRequestError) as info:
+        tasks.get_tariffline_data(**{**CH_COFFEE_FROM_BRAZIL_2023, **arguments})
+    assert str(info.value).startswith(fragment)
+    assert "Nothing was sent." in str(info.value)
+    assert not respx_mock.calls
+
+
+def test_get_tariffline_availability_lists_the_tariff_line_datasets_with_the_key(
+    replay_fixture: ReplayFixture, fixtures_dir: Path
+) -> None:
+    """``data/v1/getDaTariffline`` answered Switzerland's 2023 as one dataset with the key, the
+    dataset its keyless twin answers."""
+    route = replay_fixture("get_da_tariffline", "ch_2023")
+    result = tasks.get_tariffline_availability(**CH_2023_DATASETS)
+    sent = route.calls.last.request
+    assert sent.url.path == "/data/v1/getDaTariffline/C/A/HS"
+    assert sent.headers[KEY] == PLACEHOLDER
+    assert sent_query(route) == recorded_query(
+        load_fixture(fixtures_dir / "get_da_tariffline" / "ch_2023.json")
+    )
+    assert result.meta.endpoint == "data/v1/getDaTariffline"
+    assert result.meta.request == CH_2023_DATASETS
+    assert result.meta.names["reporter_code"] == {"757": "Switzerland"}
+    [dataset] = result.data
+    assert isinstance(dataset, DataAvailabilityTariffline)
+    assert (dataset.total_records, dataset.length_cmd_code) == (2_955_451, 6)
+    replay_fixture("public_get_da_tariffline", "ch_2023")
+    assert tasks.get_tariffline_availability_preview(**CH_2023_DATASETS).data == [dataset]
+
+
+def test_the_publication_dates_filter_the_tariff_line_datasets(
+    replay_fixture: ReplayFixture, fixtures_dir: Path
+) -> None:
+    """The datasets published in 2024 are Switzerland's 2023 tariff lines alone, first
+    released and last revised in 2024, where ``data/v1/getDa`` kept its 2022 too, revised in
+    2024."""
+    route = replay_fixture(
+        "get_da_tariffline", "ch_published_2024", match_params=["publishedDateFrom"]
+    )
+    result = tasks.get_tariffline_availability(
+        "C", "A", "HS", reporter_code="757", published_date_from="2024-01-01",
+        published_date_to="2024-12-31",
+    )  # fmt: skip
+    assert sent_query(route) == {
+        "reporterCode": "757", "publishedDateFrom": "2024-01-01", "publishedDateTo": "2024-12-31",
+    }  # fmt: skip
+    [dataset] = result.data
+    assert (dataset.period, dataset.first_released.year, dataset.last_released.year) == (
+        2023, 2024, 2024,
+    )  # fmt: skip
+    datasets = _recorded_rows(fixtures_dir, "get_da", "ch_published_2024")
+    assert [row["period"] for row in datasets] == [2022, 2023]
+
+
+@pytest.mark.parametrize(
+    ("arguments", "fragment"),
+    [
+        ({"published_date_from": "2024-1-1"}, "published_date_from '2024-1-1' is not a day"),
+        ({"reporter_code": "756"}, "756 is not a reporter_code in the packaged Reporters list"),
+        ({"period": "202301"}, "period '202301' is a month, which implies freq_code 'M'"),
+    ],
+)
+def test_get_tariffline_availability_checks_its_arguments_before_the_call(
+    arguments: dict[str, Any], fragment: str, respx_mock: respx.MockRouter
+) -> None:
+    with pytest.raises(InvalidRequestError) as info:
+        tasks.get_tariffline_availability(**{**CH_2023_DATASETS, **arguments})
+    assert str(info.value).startswith(fragment)
+    assert not respx_mock.calls
+
+
+@pytest.mark.anyio
+async def test_the_tariff_line_tools_end_to_end(replay_fixture: ReplayFixture) -> None:
+    replay_fixture("get_tariffline", "ch_coffee_imports_from_brazil_2023")
+    replay_fixture("get_da_tariffline", "ch_2023")
+    lines = await mcp_call(server, "comtrade_get_tariffline_data", CH_COFFEE_FROM_BRAZIL_2023)
+    assert len(lines["data"]) == 47
+    assert lines["meta"]["endpoint"] == "data/v1/getTariffline"
+    datasets = await mcp_call(server, "comtrade_get_tariffline_availability", CH_2023_DATASETS)
+    assert datasets["data"][0]["total_records"] == 2_955_451
