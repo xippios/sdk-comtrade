@@ -15,6 +15,12 @@ reference tables, from the public files under ``files/v1/app/reference/``. Trade
 quantities are ``Decimal`` (sdk-core ADR-0031) and travel as JSON numbers through the
 adapters.
 
+UN Comtrade prints the times of its datasets with up to seven fractional digits
+(``2024-02-02T04:55:14.0933333``), and a ``datetime`` keeps six. So each such time is read
+under upstream's name, and its text stands beside the reading as upstream printed it, under
+``<stem>_text`` (conventions §3; sdk-core ADR-0060, decision 1), which ``_printed``
+declares: ``first_released`` beside ``first_released_text``.
+
 A record's reporter, partner, flow, customs, transport, supply, quantity unit and frequency
 codes declare the packaged list that names them, ``NamedBy`` of a declaration in
 ``codes.py`` (sdk-core ADR-0067, decision 6), so every answer that holds the record names
@@ -515,6 +521,15 @@ class BilateralDataRecord(UpstreamModel):
     is_aggregate: bool | None = Field(validation_alias="isAggregate")
 
 
+def _printed(name: str, upstream: str) -> Any:
+    """The field ``<name>`` that holds upstream's time ``upstream`` as printed, its text.
+
+    It reads ``upstream``, as its reading under upstream's name does, and accepts its own
+    name first, so that the model's schema names each field once.
+    """
+    return Field(validation_alias=AliasChoices(name, upstream))
+
+
 def _utc(value: datetime | None) -> datetime | None:
     """A time the spec documents as UTC but upstream sends without an offset, made aware."""
     return value.replace(tzinfo=UTC) if value is not None and value.tzinfo is None else value
@@ -909,7 +924,8 @@ class DataAvailability(UpstreamModel):
     recorded row. ``first_released`` and ``last_released`` are the dataset's first and
     latest publication; upstream sends them without a UTC offset and with seven
     fractional digits (``2024-02-02T04:52:35.2166667``), so they are naive and keep
-    microseconds. The ``is_extended_*`` flags say whether the dataset breaks the data down
+    microseconds, and ``first_released_text`` and ``last_released_text`` keep them as
+    printed. The ``is_extended_*`` flags say whether the dataset breaks the data down
     by that parameter (Switzerland 2023: partner, product, customs procedure and mode of
     transport, not flow or second partner).
 
@@ -918,6 +934,9 @@ class DataAvailability(UpstreamModel):
             JavaScript's safe-integer range, exact in Python.
         total_records: Records the dataset holds in ``data/v1/get``.
         dataset_checksum: Upstream's checksum of the dataset.
+        first_released_text: ``firstReleased`` as printed, e.g.
+            ``"2024-02-02T04:52:35.2166667"`` beside ``first_released``'s ``.216666``.
+        last_released_text: ``lastReleased`` as printed.
     """
 
     dataset_code: int = Field(validation_alias="datasetCode")
@@ -939,7 +958,9 @@ class DataAvailability(UpstreamModel):
     total_records: int = Field(validation_alias="totalRecords")
     dataset_checksum: int = Field(validation_alias="datasetChecksum")
     first_released: datetime = Field(validation_alias="firstReleased")
+    first_released_text: str = _printed("first_released_text", "firstReleased")
     last_released: datetime = Field(validation_alias="lastReleased")
+    last_released_text: str = _printed("last_released_text", "lastReleased")
 
 
 class DataAvailabilityResponse(UpstreamModel):
@@ -966,12 +987,16 @@ class DataAvailabilityTariffline(UpstreamModel):
     name in snake_case; unlike ``DataAvailability``, no ``reporter_desc`` and no
     ``classification_search_code``, and ``length_cmd_code``, the digits of the reporter's
     product codes. ``first_released`` and ``last_released`` are naive, as upstream prints
-    them, seven fractional digits cut to microseconds.
+    them, seven fractional digits cut to microseconds, and ``first_released_text`` and
+    ``last_released_text`` keep them as printed.
 
     Attributes:
         dataset_code: Upstream's dataset identifier, e.g. ``20757202301202100``.
         total_records: Tariff lines the dataset holds, 2,955,451 for Switzerland's 2023.
         length_cmd_code: Digits of the dataset's product codes, e.g. ``6``.
+        first_released_text: ``firstReleased`` as printed, e.g.
+            ``"2024-02-02T04:55:14.0933333"`` beside ``first_released``'s ``.093333``.
+        last_released_text: ``lastReleased`` as printed.
     """
 
     dataset_code: int = Field(validation_alias="datasetCode")
@@ -992,7 +1017,9 @@ class DataAvailabilityTariffline(UpstreamModel):
     dataset_checksum: int = Field(validation_alias="datasetChecksum")
     length_cmd_code: int = Field(validation_alias="lengthCmdCode")
     first_released: datetime = Field(validation_alias="firstReleased")
+    first_released_text: str = _printed("first_released_text", "firstReleased")
     last_released: datetime = Field(validation_alias="lastReleased")
+    last_released_text: str = _printed("last_released_text", "lastReleased")
 
 
 class DataAvailabilityTarifflineResponse(UpstreamModel):
@@ -1017,10 +1044,10 @@ class MetadataNote(UpstreamModel):
     A dataset gets one note per publication: "New Data" when first published, "Revised
     Data" for each revision, each with its ``publication_date``. Every field of the schema
     under its upstream name in snake_case. ``publication_date`` comes without a UTC offset
-    (naive; seven fractional digits are cut to microseconds); ``publication_date_short``
-    is its day. The conversion factors are sent as strings of digits and read as
-    ``Decimal``; ``currency`` is the currency of the reported values (``"CHF"`` or
-    ``"USD"`` among Switzerland's notes).
+    (naive; seven fractional digits are cut to microseconds, and ``publication_date_text``
+    keeps it as printed); ``publication_date_short`` is its day. The conversion factors are
+    sent as strings of digits and read as ``Decimal``; ``currency`` is the currency of the
+    reported values (``"CHF"`` or ``"USD"`` among Switzerland's notes).
 
     Attributes:
         import_conv_factor: Upstream's conversion factor for imports, e.g. ``1.11256298``.
@@ -1033,6 +1060,8 @@ class MetadataNote(UpstreamModel):
             Destination"``.
         publication_note: Upstream's note, e.g. "New Data: Data for this period is
             published for the first time; ...".
+        publication_date_text: ``publicationDate`` as printed, e.g.
+            ``"2024-06-07T18:14:53.4327411"`` beside ``publication_date``'s ``.432741``.
     """
 
     dataset_code: int = Field(validation_alias="datasetCode")
@@ -1054,6 +1083,7 @@ class MetadataNote(UpstreamModel):
     export_partner2_country: str | None = Field(validation_alias="exportPartner2Country")
     publication_note: str | None = Field(validation_alias="publicationNote")
     publication_date: datetime = Field(validation_alias="publicationDate")
+    publication_date_text: str = _printed("publication_date_text", "publicationDate")
     publication_date_short: date | None = Field(validation_alias="publicationDateShort")
 
 
@@ -1263,12 +1293,12 @@ class WorldShare(UpstreamModel):
     (``docs/upstream/OBSERVED.md``, under "The public operations"). ``month`` is 52 on
     annual rows, as on the trade data rows. The four times are printed without a UTC offset
     and upstream states no zone, so they are naive and no zone is attached; seven fractional
-    digits are cut to microseconds (``2024-02-02T04:52:35.2166667`` reads ``.216666``). A
-    row with
-    ``is_available`` false carries ``0001-01-01T00:00:00`` in ``first_released`` and
-    ``last_released``, upstream's placeholder on unavailable datasets (47 of the 214 rows
-    in ``get_world_share/all_reporters_2023.json``): it is kept as sent, a naive datetime,
-    and never turned into ``None``.
+    digits are cut to microseconds (``2024-02-02T04:52:35.2166667`` reads ``.216666``), and
+    each time's ``<stem>_text`` keeps it as printed. A row with ``is_available`` false
+    carries ``0001-01-01T00:00:00`` in ``first_released`` and ``last_released``, upstream's
+    placeholder on unavailable datasets (47 of the 214 rows in
+    ``get_world_share/all_reporters_2023.json``): it is kept as sent, a naive datetime, and
+    never turned into ``None``.
 
     Attributes:
         dataset_desc: The dataset as upstream labels it, e.g. ``"Switzerland CA 2023"``,
@@ -1285,6 +1315,11 @@ class WorldShare(UpstreamModel):
         last_released: Naive, no zone stated; as ``first_released``.
         created: Naive, no zone stated.
         updated: Naive, no zone stated.
+        first_released_text: ``firstReleased`` as printed, e.g.
+            ``"2024-02-02T04:52:35.2166667"`` or ``"0001-01-01T00:00:00"``.
+        last_released_text: ``lastReleased`` as printed.
+        created_text: ``created`` as printed, e.g. ``"2024-05-13T21:12:45.5666667"``.
+        updated_text: ``updated`` as printed.
     """
 
     type_code: str | None = Field(validation_alias="typeCode")
@@ -1300,9 +1335,13 @@ class WorldShare(UpstreamModel):
     is_available: bool = Field(validation_alias="isAvailable")
     data_count: int = Field(validation_alias="dataCount")
     first_released: datetime = Field(validation_alias="firstReleased")
+    first_released_text: str = _printed("first_released_text", "firstReleased")
     last_released: datetime = Field(validation_alias="lastReleased")
+    last_released_text: str = _printed("last_released_text", "lastReleased")
     created: datetime
+    created_text: str = _printed("created_text", "created")
     updated: datetime
+    updated_text: str = _printed("updated_text", "updated")
 
 
 class WorldShareResponse(UpstreamModel):

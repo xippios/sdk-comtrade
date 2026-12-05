@@ -295,9 +295,9 @@ Tools are read-only and named `comtrade_<verb>_<noun>`. Results are capped at
 `comtrade_list_partners` have a cap of their own, 400 rows or 100 KB, so their whole
 tables reach the agent. `comtrade_list_commodities` has the same cap, but a
 classification is larger (8,262 HS codes), so its note says to search. All three take
-`search`: `{"search": "switz"}` returns 757 Switzerland. `comtrade_get_world_share` has the
-same cap too, so one period for every reporter (214 rows for 2023) reaches the agent
-whole; its note says to narrow by `reporter_code` or `period`. A filter of several values
+`search`: `{"search": "switz"}` returns 757 Switzerland. `comtrade_get_world_share` has a cap
+of 400 rows or 150 KB, so one period for every reporter (214 rows for 2023) reaches the
+agent whole; its note says to narrow by `reporter_code` or `period`. A filter of several values
 takes a JSON array, `{"reporter_code": [757, 842]}`. `--http` serves streamable HTTP
 instead of stdio. `--split-periods PERIODS`, 1 to 120 and 24 by default, is the most periods
 one `comtrade_get_data` call takes, at most 5 keyed requests in 20 attempts at 24, two calls
