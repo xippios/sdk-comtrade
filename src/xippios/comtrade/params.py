@@ -1142,15 +1142,19 @@ of ``public/v1/preview`` says "Maximum 1 period for preview" and "Maximum 1 comm
 for preview"."""
 
 
-def _check_one(argument: str, value: Codes | None, what: str) -> None:
-    """Refuse a second period or product code: a preview takes ``PREVIEW_PER_CALL``."""
+def _check_one(argument: str, value: Codes | None, what: str, keyed: str) -> None:
+    """Refuse a second period or product code: a preview takes ``PREVIEW_PER_CALL``.
+
+    The refusal names ``keyed``, the task of the preview's own operation with the key, and
+    its MCP tool (conventions §8).
+    """
     if value is None:
         return
     members = _members(argument, value)
     if len(members) > PREVIEW_PER_CALL:
         raise _refused(
             f"{argument} lists {len(members)} {what}s; UN Comtrade's preview takes one a call",
-            f"Call it once for each {what}, or call get_data with the key.",
+            f"Call it once for each {what}, or call {keyed} {over_mcp(keyed)} with the key.",
         )
 
 
@@ -1167,14 +1171,17 @@ def validate_preview(
     flow_code: TextCodes | None = None,
     customs_code: TextCodes | None = None,
     mot_code: TextCodes | None = None,
+    keyed: str,
 ) -> dict[str, Any]:
     """Check the arguments of a ``public/v1/preview`` or ``previewTariffline`` call.
 
     ``validate_get``'s checks for the parameters they share, except that ``period`` and
-    ``cmd_code`` take one value each, ``PREVIEW_PER_CALL``, and that an HS edition, ``"H0"``
-    to ``"H6"``, is not refused: ``data/v1/get`` answered each with HTTP 500 where a reporter
-    used it ("An HS edition answers HTTP 500 where a reporter used it"), but no recording
-    shows a preview answering one, and the spec of both previews lists all seven. ``"ALL"``
+    ``cmd_code`` take one value each, ``PREVIEW_PER_CALL``, the refusal of a second naming
+    ``keyed``, the task that asks the preview's operation with the key, ``"get_data"`` or
+    ``"get_tariffline_data"``, and that an HS edition, ``"H0"`` to ``"H6"``, is not refused:
+    ``data/v1/get`` answered each with HTTP 500 where a reporter used it ("An HS edition
+    answers HTTP 500 where a reporter used it"), but no recording shows a preview answering
+    one, and the spec of both previews lists all seven. ``"ALL"``
     is refused by shape, as every task but ``count_data`` and ``get_data`` refuses it, since
     only ``data/v1/get`` was recorded answering it ("``cmdCode=ALL`` counts more than
     ``TOTAL``"). Product codes are checked by shape; no classification file is fetched, since
@@ -1193,12 +1200,12 @@ def validate_preview(
     _check_list("cl_code", cl_code, "clCode")
     _check_areas("reporter_code", reporter_code, "reporter")
     _check_period(period, max_periods=None)
-    _check_one("period", period, "period")
+    _check_one("period", period, "period", keyed)
     _check_frequency(freq_code, period)
     _check_areas("partner_code", partner_code, "partner")
     _check_areas("partner2_code", partner2_code, "partner")
     _check_cmd_code(cmd_code, cl_code)
-    _check_one("cmd_code", cmd_code, "product code")
+    _check_one("cmd_code", cmd_code, "product code", keyed)
     _check_list("flow_code", flow_code, "flowCode")
     _check_list("customs_code", customs_code, "customsCode")
     _check_list("mot_code", mot_code, "motCode")

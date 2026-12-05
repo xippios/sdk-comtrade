@@ -1293,6 +1293,7 @@ async def get_data_preview_async(
         partner_code=partner_code,
         cmd_code=cmd_code,
         flow_code=flow_code,
+        keyed="get_data",
     )
     answer = await api.preview(**joined(request))
     meta = ResultMeta(
@@ -1355,6 +1356,7 @@ async def get_tariffline_data_preview_async(
         flow_code=flow_code,
         customs_code=customs_code,
         mot_code=mot_code,
+        keyed="get_tariffline_data",
     )
     answer = await api.preview_tariffline(**joined(request))
     meta = ResultMeta(
