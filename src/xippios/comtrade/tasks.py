@@ -1093,18 +1093,19 @@ async def get_mbs_async(
         series_type: One series, by table, frequency, measurement and currency:
             ``"T35.A.V.$"`` annual, ``"T35.Q.V.$"`` quarterly or ``"T35.M.V.$"`` monthly total
             trade, ``"T38.A.CF."``, ``"T38.Q.CF."`` or ``"T38.M.CF."`` conversion factors.
-            Required: upstream answered a query without it with HTTP 404. No answer to a
-            quarterly series or to ``"T38.M.CF."`` is recorded here.
+            Required: upstream answered a query without it with HTTP 404. With the key the two
+            annual series are recorded here, and no answer to a quarterly or a monthly one.
         year: Years, one or a list, ``"2022"``, ``["2021", "2022"]``. Omit for any year. Upstream
             names no limit, and no answer to more than one is recorded here.
         country_code: Countries by their number, one or a list: ``"842"`` United States,
             ``["842", "392"]`` with Japan. Upstream lists no country of the MBS, so any number is
             sent, and no answer to one that the MBS does not have is recorded here.
-        period: Months ``"202206"`` or years ``"2022"``, one or a list; June 2022 is recorded, in
-            ``"T35.M.V.$"``, a year or a second month is not. Ask for an annual row by ``year``:
-            its own ``period``, ``"202252"``, is no month and is refused before the call.
+        period: Months ``"202206"`` or years ``"2022"``, one or a list. No answer to it is
+            recorded here with the key; ``get_mbs_preview`` answered June 2022 in
+            ``"T35.M.V.$"``. Ask for an annual row by ``year``: its own ``period``,
+            ``"202252"``, is no month and is refused before the call.
         period_type: ``"A"`` annual, ``"Q"`` quarterly or ``"M"`` monthly, which ``series_type``
-            names too: no answer to two that differ is recorded here.
+            names too: no answer to any of them beside a ``series_type`` is recorded here.
         table_type: ``"T35"`` or ``"T38"``, which ``series_type`` names too: no answer to it is
             recorded here.
     """
@@ -1747,19 +1748,20 @@ async def get_mbs_preview_async(
         series_type: One series, by table, frequency, measurement and currency:
             ``"T35.A.V.$"`` annual, ``"T35.Q.V.$"`` quarterly or ``"T35.M.V.$"`` monthly total
             trade, ``"T38.A.CF."``, ``"T38.Q.CF."`` or ``"T38.M.CF."`` conversion factors. Omit
-            for both tables. No answer to a quarterly series, or to one of ``T38`` by its name,
-            is recorded here.
+            for both tables. Without the key ``"T35.A.V.$"`` and ``"T35.M.V.$"`` are recorded
+            here, and no answer to a quarterly series or to one of ``T38`` by its name.
         year: Years, one or a list, ``"2022"``, ``["2021", "2022"]``. Omit for any year. Upstream
             names no limit, and no answer to more than one is recorded here.
         country_code: Countries by their number, one or a list: ``"842"`` United States,
             ``["842", "392"]`` with Japan. Upstream lists no country of the MBS, so any number is
             sent, and no answer to one that the MBS does not have is recorded here.
-        period: Months ``"202206"`` or years ``"2022"``, one or a list; June 2022 is recorded, in
-            ``"T35.M.V.$"``, a year or a second month is not. Ask for an annual row by ``year``:
-            its own ``period``, ``"202252"``, is no month and is refused before the call.
-        period_type: ``"A"`` annual, recorded without ``series_type``, ``"Q"`` quarterly or
-            ``"M"`` monthly. No answer to one that differs from the frequency of
-            ``series_type`` is recorded here.
+        period: Months ``"202206"`` or years ``"2022"``, one or a list. June 2022 is recorded
+            here without the key, in ``"T35.M.V.$"``, a year or a second month is not. Ask for an
+            annual row by ``year``: its own ``period``, ``"202252"``, is no month and is refused
+            before the call.
+        period_type: ``"A"`` annual, recorded here without ``series_type``, ``"Q"`` quarterly or
+            ``"M"`` monthly. No answer to ``"Q"`` or ``"M"`` is recorded here, nor to any of the
+            three beside a ``series_type``.
         table_type: ``"T35"`` or ``"T38"``; no answer to it is recorded here.
     """
     request = validate_mbs(

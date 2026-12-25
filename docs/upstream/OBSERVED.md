@@ -358,14 +358,20 @@ Probe: 2026-12-05, `data/v1/getTariffline`; sample
 A row of `data/v1/get` is about 900 bytes as sent, the envelope's share included: Switzerland's
 32 rows of 2023 are 28,843 bytes. One of `data/v1/getDa` is about 540, 169 rows in 91,029
 bytes, one of `tools/v1/getBilateralData` about 1,400, 13 rows in 18,216 bytes, and one of
-`data/v1/getTariffline` about 630, 47 rows in 29,665 bytes.
+`data/v1/getTariffline` about 630, 47 rows in 29,665 bytes. One of `data/v1/getSUV` is about
+260, 6 rows in 1,551 bytes, one of `data/v1/getTradeMatrix` about 900, 11 rows in 9,855 bytes,
+and one of `data/v1/getMBS` about 640, 4 rows in 2,555 bytes.
 
-Probe: 2026-10-23, 2026-10-28 and 2026-12-04, `data/v1/get`, `data/v1/getDa`,
-`tools/v1/getBilateralData` and `data/v1/getTariffline`; samples
+Probe: 2026-10-23, 2026-10-28, 2026-12-04 and 2026-12-25, `data/v1/get`, `data/v1/getDa`,
+`tools/v1/getBilateralData`, `data/v1/getTariffline`, `data/v1/getSUV`,
+`data/v1/getTradeMatrix` and `data/v1/getMBS`; samples
 `tests/fixtures/get/ch_exports_2023.json` and `tests/fixtures/get_da/all_reporters_2023.json`,
 recorded 2026-10-23, `tests/fixtures/get_bilateral_data/ch_us_exports_13_periods.json`,
-recorded 2026-10-28, and
-`tests/fixtures/get_tariffline/ch_coffee_imports_from_brazil_2023.json`, recorded 2026-12-04.
+recorded 2026-10-28,
+`tests/fixtures/get_tariffline/ch_coffee_imports_from_brazil_2023.json`, recorded 2026-12-04, and
+`tests/fixtures/get_suv/horses_and_coffee_2022.json`,
+`tests/fixtures/get_trade_matrix/ch_exports_2023_by_section.json` and
+`tests/fixtures/get_mbs/us_and_jp_2022_t35.json`, recorded 2026-12-25.
 
 ## The unit values
 
@@ -437,16 +443,17 @@ Probe: 2026-10-23 and 2026-12-25, `data/v1/getTradeMatrix` and `data/v1/get`; sa
 for each country, trade flow and period, for the USA (`842`) and Japan (`392`), each with 26
 fields and the partner `0`, World. `T35.A.V.$`, asked for `year=2022`, answered the imports and
 the exports of each country, the USA's exports at 2,065,156.9714, where the document's example
-prints 2065156.971. `T38.A.CF.` answered for the same query one factor for each country and flow,
-1.0 for the USA and 0.00760467 for Japan.
+prints 2065156.971. `T38.A.CF.`, asked by its name of `data/v1/getMBS` alone, answered for the
+same query one factor for each country and flow, 1.0 for the USA and 0.00760467 for Japan.
 
 An annual row prints `period` as `202252`, `period_Number` as 0 and `period_In_Date` as
-`01/01/2022`; a row of June 2022, asked by `period=202206` in `T35.M.V.$`, prints `202206`, 6
-and `6/01/2022`, so the date has the month first, with one digit there and two on the annual
-row. `currency_Type` is `$` and `value_Unit` `M` on every row of `T35`, and both are `null` on
-those of `T38`; no document says which dollar the `$` is or what the `M` stands for.
-`base_Year` is `null` and `commodity_Classification` empty on every row. No quarterly series, no
-monthly factor and no second year or period was asked.
+`01/01/2022`. A row of June 2022, asked of `public/v1/getMBS` alone, by `period=202206` in
+`T35.M.V.$`, prints `202206`, 6 and `6/01/2022`, so the date has the month first, with one digit
+there and two on the annual row. `currency_Type` is `$` and `value_Unit` `M` on every row of
+`T35`, and both are `null` on those of `T38`; no document says which dollar the `$` is or what
+the `M` stands for. `base_Year` is `null` and `commodity_Classification` empty on every row.
+Neither operation was asked for a quarterly series, a monthly factor, a second year or period,
+`period_type` `Q` or `M`, or a `table_type`, and `data/v1/getMBS` for no `period` at all.
 
 Probe: 2026-12-25, `data/v1/getMBS` and `public/v1/getMBS`; samples
 `tests/fixtures/get_mbs/us_and_jp_2022_t35.json`,

@@ -1178,14 +1178,19 @@ MBS_SERIES_TYPES: tuple[str, ...] = (
 """The ``series_type`` values that the documents of both ``getMBS`` list, one per call.
 
 A table, ``T35`` "Total trade - value" or ``T38`` "Conversion factors", and a frequency, ``A``,
-``Q`` or ``M``, then the measurement and the currency. ``T35.A.V.$``, ``T35.M.V.$`` and
-``T38.A.CF.`` are recorded; the three others are taken as documented, with no recording.
+``Q`` or ``M``, then the measurement and the currency. ``data/v1/getMBS`` was recorded answering
+``T35.A.V.$`` and ``T38.A.CF.``, and ``public/v1/getMBS`` ``T35.A.V.$`` and ``T35.M.V.$``, and the
+rows of ``T38.A.CF.`` in its answer to a query without ``series_type``. The rest is taken as the
+documents list it, with no recording: the quarterly series and ``T38.M.CF.`` on both operations,
+and ``T35.M.V.$`` on ``data/v1/getMBS``.
 """
 
 MBS_PERIOD_TYPES: tuple[str, ...] = ("A", "Q", "M")
 """The ``period_type`` values that the documents of both ``getMBS`` list: "A Annual", "Q
 Quarterly", "M Monthly". The MBS's own list, which holds ``Q`` where ``freqCode`` holds ``A``
-and ``M`` alone; ``A`` is recorded, beside no ``series_type``."""
+and ``M`` alone. ``A`` was asked of both without ``series_type``, which ``data/v1/getMBS`` answered
+with HTTP 404 and ``public/v1/getMBS`` with rows; no recording asks for ``Q`` or ``M``, nor for any
+of the three beside a ``series_type``."""
 
 MBS_TABLE_TYPES: tuple[str, ...] = ("T35", "T38")
 """The ``table_type`` values that the documents of both ``getMBS`` list; no recording asks for
@@ -1236,7 +1241,8 @@ def validate_mbs(
     What no document rules out is sent, and no recording shows its answer: a country that the
     MBS does not have, more than one ``year`` or ``period``, for which no document names a limit,
     and a ``period_type``, a ``table_type`` or a ``period`` of another table or frequency than
-    ``series_type``. Values are never rewritten, and the first problem ends the checks.
+    ``series_type``. The one ``period`` recorded, June 2022, was asked of ``public/v1/getMBS``.
+    Values are never rewritten, and the first problem ends the checks.
 
     Returns:
         The arguments that are set, under the task's parameter names, in signature order.

@@ -1446,8 +1446,11 @@ class MbsRecord(UpstreamModel):
     "One Monthly Bulletin of Statistics (MBS) observation." (the spec): the ``value`` of one
     country, trade flow and period. Every field the schema lists, under its upstream name in
     snake case; upstream spells the fields of this operation ``series_Type`` and
-    ``period_In_Date``. The codes are the MBS's own, and each but ``country_type`` and
-    ``period_type`` has its name in the field beside it, in upstream's words.
+    ``period_In_Date``. The codes are the MBS's own. Seven have their name in the field beside
+    them, in upstream's words: ``table_type``, ``country_code``, ``trade_flow``,
+    ``commodity_group_code``, ``partner_country_code``, ``value_type`` and ``estimation_type``.
+    ``series_type``, ``country_type``, ``period_type``, ``currency_type`` and ``value_unit`` have
+    none, nor has ``commodity_classification``.
 
     On the recorded rows of ``T35``, total trade, ``currency_type`` is ``"$"`` and
     ``value_unit`` ``"M"``, and on those of ``T38``, conversion factors, both are ``None``. The

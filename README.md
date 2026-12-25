@@ -146,8 +146,8 @@ recording shows what `getMBS` answers to a `period_type` and a `period` that dif
 Every answer names the codes it was called with and
 the reporter, partner, flow, customs, transport, supply, unit and frequency codes of its
 rows in `meta.names`, by the packaged lists, so an answer without rows names what the
-call asked for. The codes of the MBS series are its own, of no packaged list, and most stand
-beside their name on the row, so `meta.names` is empty there.
+call asked for. The codes of the MBS series are its own, of no packaged list, and a row carries
+each name that upstream gives them, so `meta.names` is empty there.
 
 ```python
 from xippios.comtrade import (
@@ -315,10 +315,16 @@ The parameters are the MBS's own. `series_type`, `period_type` (`"A"`, `"Q"`, `"
 years or months, as the documents word them, and any other value is refused before the call;
 no recording shows what `getMBS` answers to one. An annual row prints its `period` as `202252`,
 which is no month: ask for it by `year`. `country_code` is checked as a number alone, since no
-document lists the countries of the MBS. What no document rules out is sent, though no recording
-shows its answer: the quarterly series, the monthly factors, a country that the MBS does not
-have, more than one year or period, for which no document names a limit, and a `period_type`, a
-`table_type` or a `period` that differs from `series_type`.
+document lists the countries of the MBS.
+
+What the documents list or leave open is sent, and few answers to it are recorded. With the key
+they are the two annual series, `T35.A.V.$` and `T38.A.CF.`, asked by `year`. Without it they
+are `T35.A.V.$` by `year`, `T35.M.V.$` by the `period` of June 2022, and the year 2022 without
+`series_type`, with `period_type="A"`. So no recording shows what `getMBS` answers to a `period`
+with the key, to a monthly series with the key or a monthly `T38` without it, to a quarterly
+series, to `period_type` `"Q"` or `"M"` or to any beside `series_type`, to a `table_type`, to a
+country that the MBS does not have, to more than one year or period, for which no document names
+a limit, or to a `period` of another frequency than `series_type`.
 
 `get_mbs` sends one keyed request, tried at most 4 times, leaves `meta.total` `None` and notes
 an answer of 100,000 rows, the most that the Help Center gives a call with a free key. The

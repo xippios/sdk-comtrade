@@ -4,8 +4,9 @@ Three answers of ``data/v1/getMBS`` and three of its keyless twin ``public/v1/ge
 recorded (https://github.com/xippios/sdk-comtrade/issues/43), all for the USA and Japan: the
 annual tables ``T35`` and ``T38`` of 2022 with the key, that ``T35`` and the ``T35`` of June 2022
 without it, and the query without ``series_type`` on both, which the keyed operation refuses with
-HTTP 404 and the keyless one answers. No fixture is shaped by hand; what a test changes in a
-recorded row, and each argument beside the recorded ones, is an input of the test. The live tests
+HTTP 404 and the keyless one answers. No fixture is shaped by hand. A recorded row that a test
+changes and hands to the model, and each argument beside the recorded ones, is an input of the
+test, and the one recorded answer that a test changes and serves says so there. The live tests
 stand in ``tests/test_live.py``.
 """
 
@@ -101,8 +102,8 @@ def test_get_mbs_answers_the_total_trade_of_table_35(
     replay_fixture: ReplayFixture, respx_mock: respx.MockRouter, fixtures_dir: Path
 ) -> None:
     """The free key's four rows by one keyed request, as recorded, imports and exports of each
-    country, with no count before it and no ``meta.total``; each code's name stands on its row,
-    so ``meta.names`` is empty."""
+    country, with no count before it and no ``meta.total``; a row carries each name that upstream
+    gives its codes, so ``meta.names`` is empty."""
     route = replay_fixture("get_mbs", "us_and_jp_2022_t35")
     result = tasks.get_mbs(**T35)
     assert paths(respx_mock) == [KEYED]
@@ -143,7 +144,7 @@ def test_get_mbs_answers_the_conversion_factors_of_table_38(replay_fixture: Repl
 
 
 def test_a_row_holds_every_field_upstream_sent(replay_fixture: ReplayFixture) -> None:
-    """Under upstream's names in snake case, each code beside its name, an annual row's
+    """Under upstream's names in snake case, seven codes beside their names, an annual row's
     ``period`` as sent and its date read as one."""
     replay_fixture("get_mbs", "us_and_jp_2022_t35")
     assert tasks.get_mbs(**T35).data[0].model_dump() == {
@@ -246,8 +247,11 @@ def test_the_model_holds_the_fields_of_the_documents_schema(fixtures_dir: Path, 
 def test_a_field_that_upstream_leaves_out_fails_the_call(
     fixtures_dir: Path, respx_mock: respx.MockRouter
 ) -> None:
-    """A ``ValidationError`` that names the operation, no silent ``None``. The recorded answer
-    without the ``value`` of its rows is an input of the test, not an answer from UN Comtrade."""
+    """A ``ValidationError`` that names the operation, no silent ``None``.
+
+    NOT RECORDED: the recorded ``get_mbs/us_and_jp_2022_t38.json`` with the ``value`` of each row
+    left out, changed in memory, a form upstream was not seen to send (conventions §10, kind 4).
+    """
     recording = load_fixture(fixtures_dir / "get_mbs" / "us_and_jp_2022_t38.json")
     answer = json.loads(recording.response.body or "")
     for row in answer["data"]:
