@@ -394,6 +394,40 @@ Probe: 2026-12-25, `data/v1/getSUV`; samples
 `tests/fixtures/get_suv/horses_and_coffee_202206.json` and
 `tests/fixtures/get_suv/horses_and_coffee_2022_flow_code_rx.json`.
 
+## The trade matrix
+
+### `getTradeMatrix` answers the rows of `data/v1/get` in `TM`
+
+`data/v1/getTradeMatrix`, which no article under `help/` names, answered the free key, not the
+HTTP 403 "User not allowed" that its document gives a free key off the allow-list. For
+Switzerland's 2023 exports to the World in `TM`, `TOTAL` and the ten one-digit codes, it
+answered eleven rows, `0` to `9` and then `TOTAL`, and `data/v1/get`, asked the same query in
+`TM`, answered the same eleven in the same order: each of the 47 fields of each row holds the
+same value, 517 values compared, and the envelopes differ in `elapsedTime` alone. One query was
+compared.
+
+`primaryValue` is the one figure of each row: `cifvalue`, `fobvalue`, `qty`, `altQty`, `netWgt`
+and `grossWgt` are `null`. The ten codes add up to `TOTAL`, 419,922,543,422.08, which is 1.429
+under the total row of the same exports in `HS`, 419,922,543,423.509. `classificationCode` is
+`TM`, where the document's example prints `H6`.
+
+Probe: 2026-10-23 and 2026-12-25, `data/v1/getTradeMatrix` and `data/v1/get`; samples
+`tests/fixtures/get_trade_matrix/ch_exports_2023_by_section.json` and
+`tests/fixtures/get/ch_exports_2023_by_section_cl_code_tm.json`, recorded 2026-12-25, and
+`tests/fixtures/get/ch_exports_2023.json`, the exports in `HS`, recorded 2026-10-23.
+
+### `getTradeMatrix` answers `HS`, which its document does not list
+
+The document words `clCode` "only TM (for trade matrix)" and its enum lists `TM` alone. `HS`,
+asked for the `TOTAL` of Switzerland's 2023 exports to the World, is not refused: it answered
+HTTP 200 and 32 rows, those that `data/v1/get` had answered the same query in `HS`, in the same
+order and each field alike. They hold every customs procedure and mode of transport, for which
+`getTradeMatrix` documents no parameter. No other classification was asked.
+
+Probe: 2026-10-23 and 2026-12-25, `data/v1/getTradeMatrix` and `data/v1/get`; samples
+`tests/fixtures/get_trade_matrix/ch_exports_2023_cl_code_hs.json`, recorded 2026-12-25, and
+`tests/fixtures/get/ch_exports_2023.json`, recorded 2026-10-23.
+
 ## Availability, metadata and the release pipeline
 
 ### `getDa` answers one dataset for each reporter and period
