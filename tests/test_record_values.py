@@ -63,6 +63,9 @@ class Clock:
         now: The time, which each wait and each answer moves on.
         slept: The seconds that the run itself has slept, naps and all.
         held: Each wait of the client's ``answer_gap``.
+        rate: The seconds of ``now``, the script's raw clock, in one second of
+            ``time.monotonic``, by which the client's gap and every sleep count: more than 1
+            where that one runs slow.
     """
 
     CLOCK_MONOTONIC_RAW = time.CLOCK_MONOTONIC_RAW
@@ -71,9 +74,10 @@ class Clock:
         self.now = 100.0
         self.slept = 0.0
         self.held: list[float] = []
+        self.rate = 1.0
 
     def monotonic(self) -> float:
-        return self.now
+        return self.now / self.rate
 
     def clock_gettime(self, clock: int) -> float:
         assert clock == self.CLOCK_MONOTONIC_RAW
@@ -81,11 +85,11 @@ class Clock:
 
     def sleep(self, seconds: float) -> None:
         self.slept += seconds
-        self.now += seconds
+        self.now += seconds * self.rate
 
     async def hold(self, seconds: float) -> None:
         self.held.append(seconds)
-        self.now += seconds
+        self.now += seconds * self.rate
 
 
 @pytest.fixture(autouse=True)
@@ -421,17 +425,32 @@ def test_each_request_waits_from_the_end_of_the_answer_before_it(
     assert clock.held == [GAP] * 4
 
 
-def test_the_manifest_gives_each_wait_and_the_time_between_two_answers(
+def test_the_manifest_gives_the_wait_asked_for_and_the_time_between_two_answers(
     upstream: Upstream, tmp_path: Path
 ) -> None:
-    """A row ends with the wait that its request kept and the seconds from the end of the answer
-    before it to the end of its own, by the script's ``now``: ``recorded_at`` is read from the
-    machine's date, which a correction can move between two answers."""
+    """A row ends with the wait that its request's ``after`` names and the seconds from the end
+    of the answer before it to the end of its own, by the script's ``now``: ``recorded_at`` is
+    read from the machine's date, which a correction can move between two answers."""
     assert values.main(["--keep", str(tmp_path)]) == 0
     rows = manifest(tmp_path)
     assert {len(row) for row in rows} == {12}
     assert [row[10] for row in rows] == ["-", *map(str, WAITS)]
     assert [row[11] for row in rows] == ["-", *(f"{wait + TOOK:.3f}" for wait in WAITS)]
+
+
+def test_the_time_between_two_answers_alone_is_measured(
+    upstream: Upstream, clock: Clock, tmp_path: Path
+) -> None:
+    """Where ``time.monotonic`` runs slow, the client's gap of 1.5 s takes longer by the raw clock.
+    The row still gives the 1.5 s asked for, and its last column the time that passed. The rate
+    of 2 is an input of the test, exact in binary, and no machine's."""
+    clock.rate = 2.0
+    assert values.main(["--keep", str(tmp_path)]) == 0
+    rows = manifest(tmp_path)
+    took = [2 * wait if wait == GAP else wait for wait in WAITS]
+    assert upstream.waits == took
+    assert [row[10] for row in rows] == ["-", *map(str, WAITS)]
+    assert [row[11] for row in rows] == ["-", *(f"{wait + TOOK:.3f}" for wait in took)]
 
 
 @pytest.mark.rate_limited
