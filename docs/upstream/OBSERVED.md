@@ -366,6 +366,34 @@ recorded 2026-10-23, `tests/fixtures/get_bilateral_data/ch_us_exports_13_periods
 recorded 2026-10-28, and
 `tests/fixtures/get_tariffline/ch_coffee_imports_from_brazil_2023.json`, recorded 2026-12-04.
 
+## The unit values
+
+### `getSUV` answers a row for each flow and quantity unit
+
+`data/v1/getSUV`, which no article under `help/` names, answered the free key. For the HS codes
+`010121`, purebred horses, and `090111`, coffee, in 2022, without `flowCode` and
+`qtyUnitCode`, it answered six rows: `010121` in both flows, `M` and `X`, each in the units `5`
+(`u`) and `8` (`kg`), and `090111` in both flows in `8` alone. `suv` lies between `uvMin` and
+`uvMax` in each, coffee's imports at 5.109 a kilogram between 1.165 and 18.244, and no field
+names a currency or a reporter. `isUniModalDistribution` is `false` on the rows of `010121` and
+`true` on those of `090111`. `classificationCode` is `HS`, the classification asked for, where
+the document's example prints an edition, `H6`.
+
+Probe: 2026-12-25, `data/v1/getSUV`; sample
+`tests/fixtures/get_suv/horses_and_coffee_2022.json`.
+
+### `getSUV` answers a month and an unlisted flow with no row
+
+The document words `period` "Year should be 4 digit year" beside a `freqCode` of `A` and `M`,
+and `flowCode` "Allowed values (case-insensitive): M, X". For the two products that answer six
+rows for 2022 with `A`, June 2022, `202206`, with `M` answered HTTP 200, `count` 0 and no row,
+and so did 2022 with `flowCode=RX`, Re-export: neither value is refused, and nothing in the
+answer names it. One month and one flow were asked.
+
+Probe: 2026-12-25, `data/v1/getSUV`; samples
+`tests/fixtures/get_suv/horses_and_coffee_202206.json` and
+`tests/fixtures/get_suv/horses_and_coffee_2022_flow_code_rx.json`.
+
 ## Availability, metadata and the release pipeline
 
 ### `getDa` answers one dataset for each reporter and period

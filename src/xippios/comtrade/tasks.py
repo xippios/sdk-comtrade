@@ -70,6 +70,7 @@ from xippios.comtrade.api.get_da import ENDPOINT as GET_DA
 from xippios.comtrade.api.get_da_tariffline import ENDPOINT as GET_DA_TARIFFLINE
 from xippios.comtrade.api.get_live_update import ENDPOINT as GET_LIVE_UPDATE
 from xippios.comtrade.api.get_metadata import ENDPOINT as GET_METADATA
+from xippios.comtrade.api.get_suv import ENDPOINT as GET_SUV
 from xippios.comtrade.api.get_tariffline import ENDPOINT as GET_TARIFFLINE
 from xippios.comtrade.api.get_trade_balance import ENDPOINT as GET_TRADE_BALANCE
 from xippios.comtrade.api.get_world_share import ENDPOINT as GET_WORLD_SHARE
@@ -81,6 +82,7 @@ from xippios.comtrade.codes import (
     FREQ_CODES,
     MOT_CODES,
     PARTNERS,
+    QTY_UNIT_CODES,
     REPORTERS,
 )
 from xippios.comtrade.errors import NARROW, RECORD_LIMIT, SERIES, over_mcp
@@ -96,6 +98,7 @@ from xippios.comtrade.models import (
     PartnerArea,
     Reference,
     Reporter,
+    SuvRecord,
     TradeBalanceRecord,
     TradeDataItem,
     TradeDataRecord,
@@ -118,6 +121,7 @@ from xippios.comtrade.params import (
     validate_get,
     validate_preview,
     validate_reference_category,
+    validate_suv,
     validate_tariffline,
     validate_trade_balance,
     validate_world_share,
@@ -134,6 +138,7 @@ __all__ = [
     "get_live_update",
     "get_metadata",
     "get_metadata_preview",
+    "get_suv",
     "get_tariffline_availability",
     "get_tariffline_availability_preview",
     "get_tariffline_data",
@@ -722,11 +727,12 @@ async def get_data_availability_async(
 
 
 def _may_hold_more(rows: int, max_records: int | None) -> str | None:
-    """``get_tariffline_data``'s note where its rows reach the most it asked for: more may match.
+    """The note of an answer whose rows reach the most the call asked for: more may match.
 
-    No count of UN Comtrade's tells the rows of a query of tariff lines: ``countOnly`` counted
-    10 records for a query that answered 47 rows (``docs/upstream/OBSERVED.md``, "The free
-    key reaches the tariff lines"). So an answer of ``max_records`` rows may hold less than the
+    ``get_tariffline_data`` and ``get_suv`` carry it. No count of UN Comtrade's tells the rows
+    of a query of tariff lines: ``countOnly`` counted 10 records for a query that answered 47
+    rows (``docs/upstream/OBSERVED.md``, "The free key reaches the tariff lines"), and the
+    spec of ``getSUV`` lists no count. So an answer of ``max_records`` rows may hold less than the
     query, and so may one of ``RECORD_LIMIT``, the most UN Comtrade serves in one call, past
     which it cut the answers of ``data/v1/get`` without a word ("Over 100,000 records the
     answer is cut without a word"; https://github.com/xippios/sdk-comtrade/issues/24). The
@@ -888,6 +894,73 @@ async def get_tariffline_availability_async(
         retrieved_at=answer.retrieved_at,
     )
     return Result(data=answer.payload.data, meta=meta)
+
+
+@names_codes(freq_code=FREQ_CODES, flow_code=FLOW_CODES, qty_unit_code=QTY_UNIT_CODES)
+async def get_suv_async(
+    type_code: str,
+    freq_code: str,
+    cl_code: str,
+    *,
+    period: Codes | None = None,
+    cmd_code: TextCodes | None = None,
+    flow_code: TextCodes | None = None,
+    qty_unit_code: str | None = None,
+) -> Result[list[SuvRecord]]:
+    """Fetch the standard unit values of products, each with its range, for a year.
+
+    Upstream's ``getSUV``: one row per product code, trade flow, year and quantity unit, the
+    unit value ``suv`` between ``uv_min`` and ``uv_max``, per one ``qty_unit_abbr``; no
+    reporter, and no currency, which upstream does not name. Years, imports and exports only:
+    a month and ``"RX"``, re-exports, answered no row, so a month and every other flow are
+    refused before the call. One call sends at most 2 requests, 8 attempts with retries: the
+    classification file of a product code, without the key and once per process, then the
+    keyed call. ``meta.total`` stays ``None``, and an answer of 100,000 rows carries a note
+    that the query may hold more. An unknown code raises ``UnknownCode``, another mistake
+    ``InvalidRequestError``.
+
+    Args:
+        type_code: ``"C"`` goods or ``"S"`` services; goods alone are recorded here.
+        freq_code: ``"A"`` annual. Upstream lists ``"M"`` too, but any ``period`` is refused
+            with it: a month answered no row, and a year implies ``"A"``.
+        cl_code: Product classification, as ``list_codes("clCode")`` lists it: ``"HS"``, the
+            one recorded here, whose rows carry ``classification_code`` ``"HS"``.
+        period: Years, one or a list of at most 12, one call's: ``"2022"``,
+            ``["2021", "2022"]``. A month such as ``"202206"`` is refused before the call.
+        cmd_code: Product codes of ``cl_code``, one or a list, as
+            ``list_commodities(cl_code)`` lists them: ``"090111"`` coffee,
+            ``["010121", "090111"]``. A code that the classification file of ``cl_code``
+            lacks, or a wildcard that begins none of its codes, raises
+            ``InvalidRequestError`` with the closest codes before the keyed call. ``"BE"``
+            and ``"TM"`` have no file, so their codes are checked by shape alone. No answer to
+            a wildcard, ``"TOTAL"`` or ``"AG2"`` is recorded here.
+        flow_code: ``"M"`` imports or ``"X"`` exports, one or a list, in either case. Omit for
+            both.
+        qty_unit_code: One quantity unit, as ``list_codes("qtyUnitCode")`` lists it: ``"8"``
+            kilograms, ``"5"`` number of items. Omit for every unit of a product: purebred
+            horses, ``"010121"``, came in both, coffee in kilograms alone.
+    """
+    request = validate_suv(
+        type_code,
+        freq_code,
+        cl_code,
+        period=period,
+        cmd_code=cmd_code,
+        flow_code=flow_code,
+        qty_unit_code=qty_unit_code,
+    )
+    await _check_cmd_codes(cl_code, cmd_code)
+    answer = await api.get_suv(**joined(request))
+    rows = answer.payload.data
+    more = _may_hold_more(len(rows), None)
+    meta = ResultMeta(
+        source=SOURCE,
+        endpoint=GET_SUV,
+        request=request,
+        retrieved_at=answer.retrieved_at,
+        notes=[more] if more else [],
+    )
+    return Result(data=rows, meta=meta)
 
 
 @names_codes(freq_code=FREQ_CODES, reporter_code=REPORTERS)
@@ -1685,6 +1758,7 @@ get_data_preview = sync(get_data_preview_async)
 get_live_update = sync(get_live_update_async)
 get_metadata = sync(get_metadata_async)
 get_metadata_preview = sync(get_metadata_preview_async)
+get_suv = sync(get_suv_async)
 get_tariffline_availability = sync(get_tariffline_availability_async)
 get_tariffline_availability_preview = sync(get_tariffline_availability_preview_async)
 get_tariffline_data = sync(get_tariffline_data_async)

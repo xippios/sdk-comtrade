@@ -35,14 +35,14 @@ src/xippios/comtrade/
   api/             one module per operation, named after it, or after its path where the
                    operationId is opaque: get (get and get_count_only, data/v1/get),
                    get_da, get_metadata, get_live_update, get_tariffline, get_da_tariffline,
-                   get_trade_balance, get_bilateral_data, get_comtrade_releases,
+                   get_suv, get_trade_balance, get_bilateral_data, get_comtrade_releases,
                    get_world_share, preview, preview_tariffline; public, the service module
                    of the twins get_metadata, get_da and get_da_tariffline of public/v1;
                    reference, the public reference files; _query, the query strings in
                    upstream's spelling
-  params.py        also PACKAGED_TABLES, CL_CODES_FROM_SPEC, TOOLS_FLOW_CODES, RECENT and
-                   classification_files(); what the recordings of scripts/record_values.py
-                   settle: UNANSWERED_FREQUENCIES, UNANSWERED_CL_CODES,
+  params.py        also PACKAGED_TABLES, CL_CODES_FROM_SPEC, TOOLS_FLOW_CODES,
+                   SUV_FLOW_CODES, RECENT and classification_files(); what the recordings of
+                   scripts/record_values.py settle: UNANSWERED_FREQUENCIES, UNANSWERED_CL_CODES,
                    UNANSWERED_TARIFFLINE_CL_CODES, UNANSWERED_PERIODS, TOOLS_CL_CODES,
                    WORLD_SHARE_CUT and FILTERING_MOS_CODES; EVERY_CMD_CODE,
                    the ALL that validate_get alone takes; Codes and TextCodes, one code or a
@@ -50,6 +50,7 @@ src/xippios/comtrade/
                    comma-separated text; calls_of(), get_data's periods in calls of 12;
                    and the checks run before a call, each refusing the first problem:
                    validate_get(), validate_datasets(), validate_tariffline(),
+                   validate_suv(), which takes years and the flows of SUV_FLOW_CODES,
                    validate_preview(), which takes PREVIEW_PER_CALL periods and product
                    codes, validate_trade_balance(),
                    validate_bilateral_data(), validate_world_share(),
@@ -69,6 +70,11 @@ scripts/
 tests/
   fixtures/        recorded exchanges, <wrapper>/<case>.json, one directory per wrapper and
                    reference/ for the reference files, never hand-written
+  test_get_suv.py  get_suv and its wrapper, offline, on the three recordings of
+                   data/v1/getSUV: the rows, their names and their model against the spec,
+                   what is sent, the month and the flow answered with no row and refused
+                   before the call, the other refusals, the product codes against their
+                   file and the note of an answer that may be cut
   test_scripts.py  the reference script's declaration, offline: its lists, its provenance
                    rows against the committed ones, the spec's lists, the reading of
                    Frequency.json, its cut to the spec's frequencies, the note of a list both
