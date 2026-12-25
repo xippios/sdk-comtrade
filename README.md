@@ -55,8 +55,10 @@ public issue:
   HTTP 400; no recording shows `getTariffline` or `getSUV` answering them
   (https://github.com/xippios/sdk-comtrade/issues/29).
 - The `freqCode` `M` beside a `period`, which the spec of `getSUV` words as years: `get_suv`
-  refuses a year with `M`, as every task does, and a month, which UN Comtrade answered with no
-  row (https://github.com/xippios/sdk-comtrade/issues/31).
+  refuses a month, which UN Comtrade answered with no row (`docs/upstream/OBSERVED.md`), and a
+  year with `M`, as every task does (https://github.com/xippios/sdk-comtrade/issues/31), though
+  no recording shows what `getSUV` answers to a year with `M`
+  (https://github.com/xippios/sdk-comtrade/issues/128).
 
 What the package adds is the count before `get_data`, the calls of 12 periods that
 `get_data` sends a longer list of periods in, joining their rows, the check of each code
@@ -127,7 +129,8 @@ which have none, keep the check by shape. `count_data` and `get_data` refuse bef
 call every HS edition, `cl_code="H0"` to `"H6"`, which UN Comtrade answered with HTTP 500
 wherever a reporter used it, naming `"HS"`, whose rows carry each reporter's edition,
 `get_tariffline_data` refuses `"H6"`, which its operation answered so too, and every task that takes `freq_code` and `period` refuses a month with `freq_code="A"` or a
-year with `"M"`, which UN Comtrade answers with no row. `get_world_share` refuses
+year with `"M"`, which UN Comtrade answers with no row, though no recording shows `getSUV`
+answering either. `get_world_share` refuses
 `period="recent"`, which it answered with HTTP 500 on every try. Every answer names the codes it was called with and
 the reporter, partner, flow, customs, transport, supply, unit and frequency codes of its
 rows in `meta.names`, by the packaged lists, so an answer without rows names what the

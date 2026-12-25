@@ -922,7 +922,8 @@ async def get_suv_async(
     Args:
         type_code: ``"C"`` goods or ``"S"`` services; goods alone are recorded here.
         freq_code: ``"A"`` annual. Upstream lists ``"M"`` too, but any ``period`` is refused
-            with it: a month answered no row, and a year implies ``"A"``.
+            with it: a month answered no row, and a year implies ``"A"``, though no recording
+            shows what upstream answers to a year with ``"M"``.
         cl_code: Product classification, as ``list_codes("clCode")`` lists it: ``"HS"``, the
             one recorded here, whose rows carry ``classification_code`` ``"HS"``.
         period: Years, one or a list of at most 12, one call's: ``"2022"``,

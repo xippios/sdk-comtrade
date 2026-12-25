@@ -996,10 +996,12 @@ def validate_suv(
     ``MAX_PERIODS`` periods, one call's, though no recording shows ``getSUV`` refusing a 13th,
     except that a month is refused with either ``freq_code``, that ``flow_code`` takes
     ``SUV_FLOW_CODES`` alone and that ``"ALL"`` is refused by shape, as by every task but
-    ``count_data`` and ``get_data``. No HS edition is refused: the spec lists ``"H0"`` to
-    ``"H6"`` here, and no recording shows ``getSUV`` answering one. ``qty_unit_code`` is one
-    code of the packaged list. Values are never rewritten, and the first problem ends the
-    checks.
+    ``count_data`` and ``get_data``. A year with ``freq_code`` ``"M"`` is refused as by every
+    task, though no recording shows what ``getSUV`` answers to it
+    (https://github.com/xippios/sdk-comtrade/issues/128). No HS edition is refused: the spec
+    lists ``"H0"`` to ``"H6"`` here, and no recording shows ``getSUV`` answering one.
+    ``qty_unit_code`` is one code of the packaged list. Values are never rewritten, and the
+    first problem ends the checks.
 
     Returns:
         The arguments that are set, under the task's parameter names, in signature order.
