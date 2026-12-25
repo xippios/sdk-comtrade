@@ -59,7 +59,8 @@ src/xippios/comtrade/
                    after upstream's file: Reporters, partnerAreas, country_area_code_iso,
                    TradeDataItems and ListofReferences; the package holds no enums.py
 scripts/
-  record_values.py what upstream answers to the values the package accepts: each request
+  record_values.py what upstream answers where no recording shows it, to a value the package
+                   accepts or on an operation that no wrapper serves yet: each request
                    sent once through the package's client, never retried, PACE after the
                    answer before it, its cap in the code, each answer kept as a recording
                    with a row of its manifest
@@ -77,13 +78,14 @@ tests/
                    page's footer, the four pages that it does not fetch, each with the
                    link or the kept file its reason names, each row's note and an
                    article's Markdown
-  test_record_values.py  the recording script on invented answers, offline: its cap,
-                   its order, its queries in each wrapper's spelling, none a recording's,
-                   its stops on a 429, a 401 to the key, the quota's 403, a 5xx it does not
-                   probe and a transport failure, and what it keeps of each answer, an empty
-                   one, a refusal, the 5xx it probes, a 403 that names no quota and a
-                   keyless request's 401 among them; and its pace, against a slow server on
-                   this machine
+  test_record_values.py  the recording script, offline, answered from memory by the
+                   package's recordings: its cap, its order, its requests as the OpenAPI
+                   documents spell them, each narrow, none a recording's, the one of
+                   data/v1/get as its wrapper sends it, its stops at its cap, on a 429, a
+                   401 to the key, the quota's 403, a 5xx it does not probe and a transport
+                   failure, and what it keeps of each answer, an empty one, a refusal, the
+                   5xx it probes, a 403 that names no quota and a keyless request's 401
+                   among them; and its pace, against a slow server on this machine
   test_observed.py docs/upstream/OBSERVED.md as committed: each note's probe, operation
                    and sample, the dates of its samples, that the package's own text
                    dates no answer outside it, and that the copier answers name the
