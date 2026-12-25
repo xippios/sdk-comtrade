@@ -54,6 +54,10 @@ values = load_script()
 GAP = 60 / RATE_LIMIT.per_minute
 """The client's own gap after an answer, which ``tests/test_client.py`` holds at 1.5 s."""
 
+HOLD = 3.0
+"""The client's own gap between two previews, which ``tests/test_client.py`` holds at 3 s: that of
+each request of this run at ``"gap"``."""
+
 
 class Clock:
     """The seconds of a test, in place of the script's ``time`` and of the client's clock, which
@@ -99,7 +103,7 @@ def clock(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Cl
     test marked ``rate_limited`` keeps the time of the machine and the client as it stands."""
     held = Clock()
     if "rate_limited" not in request.keywords:
-        gap = _client.AnswerGap(GAP, clock=held.monotonic, sleep=held.hold)
+        gap = _client.AnswerGap(GAP, preview_seconds=HOLD, clock=held.monotonic, sleep=held.hold)
         monkeypatch.setattr(values, "time", held)
         monkeypatch.setattr(_client, "answer_gap", gap)
     return held
@@ -154,10 +158,12 @@ def test_the_run_asks_each_preview_straight_after_the_other_and_after_itself() -
     ]
 
 
-def test_each_wait_is_longer_than_the_one_before_it() -> None:
-    """``PACE`` is longer than the client's gap, so that its pair asks another question, and
-    ``WINDOW`` longer than a minute, so that no pair spends what the next one draws on."""
-    assert (GAP, values.PACE, values.WINDOW) == (1.5, 3.0, 90.0)
+def test_the_waits_of_a_run() -> None:
+    """``PACE`` is longer than the client's gap of 1.5 s, at which the run was sent, so that its
+    pair asked another question; the client holds a preview as long since. ``WINDOW`` is longer
+    than a minute, so that no pair spends what the next one draws on."""
+    assert (GAP, HOLD, values.PACE, values.WINDOW) == (1.5, 3.0, 3.0, 90.0)
+    assert [values.wait_of(request) for request in values.REQUESTS] == [90.0, *WAITS]
 
 
 Sent = tuple[str, tuple[tuple[str, str], ...]]
@@ -336,7 +342,7 @@ class Upstream:
         ]
 
 
-WAITS = [1.5, 90.0, 3.0, 90.0, 1.5, 90.0, 1.5, 90.0, 1.5]
+WAITS = [3.0, 90.0, 3.0, 90.0, 3.0, 90.0, 3.0, 90.0, 3.0]
 """The seconds before each request but the first, from the end of the answer before it."""
 
 
@@ -407,22 +413,22 @@ def test_a_run_sends_each_request_once_and_keeps_each_answer(
     )
     assert lines[1].startswith("1/10 #138 preview/ch_exports_2022: HTTP 200, count 1, 1 rows, ")
     assert lines[1].endswith(" bytes")
-    assert lines[2].endswith(" bytes, 1.750 s after the answer before it")
+    assert lines[2].endswith(" bytes, 3.250 s after the answer before it")
     assert lines[-1] == "sent 10 requests, 0 with the key"
 
 
 def test_each_request_waits_from_the_end_of_the_answer_before_it(
     upstream: Upstream, clock: Clock, tmp_path: Path
 ) -> None:
-    """The second request of a pair goes 1.5 s after the end of the first one's answer, held by
-    the client's own gap alone, since ``send_once`` passes the client's hooks, and in the second
-    pair ``PACE`` after it. A pair begins ``WINDOW`` after the answer before it. The first request
-    of the run waits for nothing."""
+    """The second request of a pair goes 3 s after the end of the first one's answer, held by
+    the client's own gap between two previews alone, since ``send_once`` passes the client's
+    hooks, and in the second pair by the run's ``PACE``. A pair begins ``WINDOW`` after the answer
+    before it. The first request of the run waits for nothing."""
     assert values.main(["--keep", str(tmp_path)]) == 0
     assert upstream.arrived[0] == 100.0
     assert upstream.waits == WAITS
     assert clock.slept == 4 * values.WINDOW + values.PACE
-    assert clock.held == [GAP] * 4
+    assert clock.held == [HOLD] * 4
 
 
 def test_the_manifest_gives_the_wait_asked_for_and_the_time_between_two_answers(
@@ -441,13 +447,14 @@ def test_the_manifest_gives_the_wait_asked_for_and_the_time_between_two_answers(
 def test_the_time_between_two_answers_alone_is_measured(
     upstream: Upstream, clock: Clock, tmp_path: Path
 ) -> None:
-    """Where ``time.monotonic`` runs slow, the client's gap of 1.5 s takes longer by the raw clock.
-    The row still gives the 1.5 s asked for, and its last column the time that passed. The rate
-    of 2 is an input of the test, exact in binary, and no machine's."""
+    """Where ``time.monotonic`` runs slow, the client's gap of 3 s takes longer by the raw clock,
+    after ``PACE`` too, whose 3 s by the raw clock are over before it. The row still gives the
+    3 s asked for, and its last column the time that passed. The rate of 2 is an input of the
+    test, exact in binary, and no machine's."""
     clock.rate = 2.0
     assert values.main(["--keep", str(tmp_path)]) == 0
     rows = manifest(tmp_path)
-    took = [2 * wait if wait == GAP else wait for wait in WAITS]
+    took = [2 * wait if wait == HOLD else wait for wait in WAITS]
     assert upstream.waits == took
     assert [row[10] for row in rows] == ["-", *map(str, WAITS)]
     assert [row[11] for row in rows] == ["-", *(f"{wait + TOOK:.3f}" for wait in took)]
@@ -791,15 +798,14 @@ def slow_upstream(monkeypatch: pytest.MonkeyPatch) -> Iterator[type[SlowUpstream
 def test_the_client_holds_the_second_request_of_a_pair_at_its_own_gap(
     slow_upstream: type[SlowUpstream], tmp_path: Path
 ) -> None:
-    """The case of the live tests: the tariff-line preview leaves 1.5 s after the data preview's
-    slow answer ended, by the client's clock, and the run adds no wait of its own, which would be
-    ``PACE``."""
+    """The case of the live tests: the tariff-line preview leaves 3 s after the data preview's
+    slow answer ended, by the client's clock, and the run adds no wait of its own."""
     run = values.Run(tmp_path)
     run.send(values.REQUESTS[0])
     run.send(values.REQUESTS[1])
     [first, second] = slow_upstream.arrived
     assert first < slow_upstream.answered[0]
-    assert GAP <= second - slow_upstream.answered[0] < values.PACE
+    assert HOLD <= second - slow_upstream.answered[0] < HOLD + GAP
 
 
 @pytest.mark.network

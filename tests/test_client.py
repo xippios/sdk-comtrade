@@ -2,7 +2,9 @@
 
 Core's limiter spaces the starts of requests alone, so ``AnswerGap`` holds a call back from the
 end of the last answer, and ``RETRY`` a retry
-(https://github.com/xippios/sdk-comtrade/issues/115). Time is a ``Clock`` shaped by hand here,
+(https://github.com/xippios/sdk-comtrade/issues/115). A call to ``public/v1/preview`` or
+``public/v1/previewTariffline`` keeps a longer gap from the last answer of either
+(https://github.com/xippios/sdk-comtrade/issues/138). Time is a ``Clock`` shaped by hand here,
 which a wait and a slow answer move on, so no test sleeps. The answers are recordings served at
 the requests they were recorded for, and core's limiter and the quota policy's pause stay off,
 as in every offline test, so each wait that a test reads is the package's own. The two tests of a
@@ -12,8 +14,11 @@ in ``tests/test_tasks.py``.
 """
 
 import asyncio
+import json
 import random
+from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -24,9 +29,12 @@ from xippios.core.testing import ReplayFixture, load_fixture, recorded_query
 from xippios.comtrade import _client, tasks
 from xippios.comtrade._client import BASE_URL, RATE_LIMIT, auth, client, config
 
+ROOT = Path(__file__).resolve().parents[1]
 KEY_HEADER = "Ocp-Apim-Subscription-Key"
 GAP = 1.5
 """The seconds from the end of an answer to the next request."""
+PREVIEW_GAP = 3.0
+"""The seconds from the end of a preview's answer to the next preview."""
 SLOW = 4.0
 """How long a slow answer takes here: past the limiter's 1.5 s between starts, which then holds
 the next request back by nothing."""
@@ -75,8 +83,13 @@ class Clock:
 def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
     """The package's own gap on a clock that the test holds."""
     held = Clock()
-    monkeypatch.setattr(_client, "answer_gap", _client.AnswerGap(GAP, clock=held, sleep=held.sleep))
+    monkeypatch.setattr(_client, "answer_gap", gap_on(held, held.sleep))
     return held
+
+
+def gap_on(clock: Clock, sleep: Callable[[float], Awaitable[None]]) -> _client.AnswerGap:
+    """The package's own gap, between two previews and else, on ``clock``."""
+    return _client.AnswerGap(GAP, preview_seconds=PREVIEW_GAP, clock=clock, sleep=sleep)
 
 
 @pytest.fixture
@@ -91,9 +104,18 @@ def test_the_gap_is_the_limiters_spacing() -> None:
     assert _client.answer_gap.seconds == 60 / RATE_LIMIT.per_minute == GAP
 
 
+@pytest.mark.rate_limited
+def test_the_gap_between_two_previews_is_3_seconds() -> None:
+    """The wait after an answer of ``public/v1/preview`` at which a preview was recorded answered
+    (``docs/upstream/OBSERVED.md``, "A preview 1.5 s after an answer of `preview` draws HTTP
+    429"). Marked ``rate_limited``, since every other offline test has the gap switched off."""
+    assert _client.answer_gap.preview_seconds == _client.PREVIEW_GAP == PREVIEW_GAP
+
+
 def test_an_offline_test_waits_neither_the_gap_nor_a_backoff() -> None:
     """``tests/conftest.py`` switches both off, as core's plugin switches its limiter off."""
     assert _client.answer_gap.seconds == 0.0
+    assert _client.answer_gap.preview_seconds == 0.0
     assert client.config.retry.backoff_base == 0.0
 
 
@@ -140,6 +162,156 @@ async def test_a_request_without_the_key_is_paced_as_one_with_it(
     assert clock.gaps == [GAP, GAP, GAP]
 
 
+EXPORTS: dict[str, Any] = {
+    "type_code": "C", "freq_code": "A", "cl_code": "HS", "reporter_code": "757",
+    "period": "2023", "partner_code": "0", "cmd_code": "TOTAL", "flow_code": "X",
+}  # fmt: skip
+"""Switzerland's 2023 exports to the World, the query of ``preview``'s recording."""
+COFFEE: dict[str, Any] = {
+    "type_code": "C", "freq_code": "A", "cl_code": "HS", "reporter_code": "757",
+    "period": "2023", "partner_code": "76", "cmd_code": "090111", "flow_code": "M",
+}  # fmt: skip
+"""Switzerland's 2023 imports of coffee from Brazil, that of ``previewTariffline``'s."""
+
+Preview = Callable[[], Awaitable[object]]
+
+
+@pytest.fixture
+def previews(replay_fixture: ReplayFixture, clock: Clock) -> dict[str, Preview]:
+    """A call to each preview by its wrapper's name, answered slowly by its recording."""
+    clock.slow(replay_fixture("preview", "ch_exports_2023"))
+    clock.slow(replay_fixture("preview_tariffline", "ch_coffee_imports_from_brazil_2023"))
+    return {
+        "preview": lambda: tasks.get_data_preview_async(**EXPORTS),
+        "preview_tariffline": lambda: tasks.get_tariffline_data_preview_async(**COFFEE),
+    }
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("second", ["preview", "preview_tariffline"])
+@pytest.mark.parametrize("first", ["preview", "preview_tariffline"])
+async def test_a_preview_waits_3_seconds_from_the_answer_of_a_preview(
+    first: str, second: str, previews: dict[str, Preview], clock: Clock
+) -> None:
+    """Either preview goes 3 s after the end of an answer of either; one made within that time
+    waits for what is left of it, and one made after it waits for nothing."""
+    await previews[first]()
+    assert clock.sent == [100.0], "the first call waits for nothing"
+    await previews[second]()
+    assert clock.gaps == [PREVIEW_GAP]
+    clock.now += 2.0
+    await previews[second]()
+    assert clock.gaps == [PREVIEW_GAP, PREVIEW_GAP]
+    clock.now += 60.0
+    await previews[first]()
+    assert clock.gaps == [PREVIEW_GAP, PREVIEW_GAP, 60.0]
+
+
+@pytest.mark.anyio
+async def test_a_call_to_another_operation_waits_the_gap_alone_after_a_preview(
+    previews: dict[str, Preview], replay_fixture: ReplayFixture, clock: Clock
+) -> None:
+    """A call to another operation goes 1.5 s after a preview's answer, and a preview 1.5 s after
+    another operation's: a twin under ``public/v1``, the releases, a reference file and an
+    operation with the key."""
+    clock.slow(replay_fixture("public_get_metadata", "ch_2023"))
+    clock.slow(replay_fixture("get_comtrade_releases", "calendar"))
+    clock.slow(replay_fixture("reference", "b4"))
+    clock.slow(replay_fixture("get_live_update", "latest"))
+    twin = {"reporter_code": "757", "period": "2023"}
+    await previews["preview"]()
+    await tasks.get_metadata_preview_async("C", "A", "HS", **twin)
+    await previews["preview_tariffline"]()
+    await tasks.get_comtrade_releases_async()
+    await previews["preview"]()
+    await tasks.list_commodities_async("B4")
+    await previews["preview_tariffline"]()
+    await tasks.get_live_update_async()
+    await previews["preview"]()
+    assert clock.gaps == [GAP] * 8
+
+
+def asked(path: str) -> httpx.Request:
+    """A request to ``path``, which nothing sends: the hooks read its path alone."""
+    return httpx.Request("GET", f"{BASE_URL}{path}")
+
+
+PREVIEW = "/public/v1/preview/C/A/HS"
+LIVE_UPDATE = "/data/v1/getLiveUpdate"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("path", "waited"), [(PREVIEW, PREVIEW_GAP), (LIVE_UPDATE, 0.25 + GAP)])
+async def test_a_preview_counts_from_a_previews_answer_though_another_ended_since(
+    path: str, waited: float, clock: Clock
+) -> None:
+    """Of two calls made beside each other the preview's answer ends first and another
+    operation's 0.25 s later: the next preview still goes 3 s after the preview's answer, and a
+    call to another operation 1.5 s after the last one.
+
+    Each bodiless response is an input of the test, not an answer from UN Comtrade.
+    """
+    _client._observe(httpx.Response(200, request=asked(PREVIEW)))
+    clock.now += 0.25
+    _client._observe(httpx.Response(200, request=asked(LIVE_UPDATE)))
+    await _client._before_request(asked(path))
+    assert clock.now == 100.0 + waited
+
+
+def test_the_two_previews_alone_keep_the_longer_gap() -> None:
+    """After a preview's answer a request to either preview waits 3 s and one to any other
+    operation that the five OpenAPI documents list, or to a reference file, 1.5 s.
+
+    The bodiless response is an input of the test, not an answer from UN Comtrade.
+    """
+    paths = ["/files/v1/app/reference/HS.json"]
+    for document in sorted((ROOT / "docs" / "upstream" / "apidocs").glob("*.json")):
+        spec = json.loads(document.read_text(encoding="utf-8"))
+        server = httpx.URL(spec["servers"][0]["url"]).path
+        paths += [f"{server}{path}" for path in spec["paths"]]
+    assert len(paths) == 30, "the 29 operations and a file"
+    waits = {}
+    for path in paths:
+        gap = _client.AnswerGap(GAP, preview_seconds=PREVIEW_GAP, clock=lambda: 100.0)
+        gap.observe(httpx.Response(200, request=asked(PREVIEW)))
+        waits[path] = gap.turn(asked(path))
+    longer = {path for path, wait in waits.items() if wait == PREVIEW_GAP}
+    assert longer == {
+        "/public/v1/preview/{typeCode}/{freqCode}/{clCode}",
+        "/public/v1/previewTariffline/{typeCode}/{freqCode}/{clCode}",
+    }
+    assert {wait for path, wait in waits.items() if path not in longer} == {GAP}
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("shortest_jitter")
+@pytest.mark.parametrize(
+    ("wrapper", "case"),
+    [
+        ("preview", "ch_exports_2018_after_preview"),
+        ("preview_tariffline", "ch_coffee_imports_from_brazil_2022_after_preview"),
+    ],
+)
+async def test_a_refused_preview_is_sent_again_after_the_time_that_upstream_names(
+    wrapper: str, case: str, replay_fixture: ReplayFixture, fixtures_dir: Path, clock: Clock
+) -> None:
+    """The recorded refusal of a preview names ``Retry-After: 2``, longer than the shortest first
+    delay of the retry policy, which the first retry waits. A refusal is an answer of a preview
+    too, so the next call to one waits 3 s from the last."""
+    refusal = load_fixture(fixtures_dir / wrapper / f"{case}.json")
+    assert dict(refusal.response.headers)["retry-after"] == "2"
+    route = clock.slow(replay_fixture(wrapper, case), 0.25)
+    paced = AsyncClient(config, auth=auth, sleep=clock.sleep)
+    path, query = httpx.URL(refusal.request.url).path, recorded_query(refusal)
+    for _ in range(2):
+        with pytest.raises(RateLimitError, match="Try again in 2 seconds") as refused:
+            await paced.get_answer(path, params=query, auth=None)
+        assert refused.value.retry_after == 2.0
+    assert KEY_HEADER not in route.calls.last.request.headers
+    retried = [2.0, 2 * GAP, 4 * GAP]
+    assert clock.gaps == [*retried, PREVIEW_GAP, *retried]
+
+
 @pytest.mark.anyio
 @pytest.mark.usefixtures("shortest_jitter")
 async def test_a_retry_after_a_429_waits_at_least_the_gap(
@@ -159,11 +331,12 @@ async def test_a_retry_after_a_429_waits_at_least_the_gap(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(("path", "held"), [(LIVE_UPDATE, GAP), (PREVIEW, PREVIEW_GAP)])
 async def test_a_call_made_beside_another_waits_from_the_answer_that_ends_meanwhile(
-    monkeypatch: pytest.MonkeyPatch,
+    path: str, held: float, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Of two calls made at once the second waits 1.5 s from the first one's turn, and where the
-    first one's answer ends in that time, 1.5 s from its end.
+    first one's answer ends in that time, 1.5 s from its end; of two previews, 3 s.
 
     The bodiless response is an input of the test, not an answer from UN Comtrade.
     """
@@ -175,18 +348,18 @@ async def test_a_call_made_beside_another_waits_from_the_answer_that_ends_meanwh
         waits.append(seconds)
         if len(waits) == 1:
             clock.now += 1.0
-            gap.observe(httpx.Response(200))
+            gap.observe(httpx.Response(200, request=request))
             seconds -= 1.0
         clock.now += seconds
 
-    gap = _client.AnswerGap(GAP, clock=clock, sleep=sleep)
+    gap = gap_on(clock, sleep)
     monkeypatch.setattr(_client, "answer_gap", gap)
-    request = httpx.Request("GET", f"{BASE_URL}/data/v1/getLiveUpdate")
+    request = asked(path)
     await _client._before_request(request)
     assert (clock.now, waits) == (100.0, []), "the first call waits for nothing"
     await _client._before_request(request)
-    assert waits == [1.5, 1.0]
-    assert clock.now == 100.0 + 1.0 + GAP
+    assert waits == [held, 1.0]
+    assert clock.now == 100.0 + 1.0 + held
 
 
 @pytest.mark.rate_limited
@@ -219,8 +392,7 @@ async def test_calls_that_wait_out_the_gap_are_not_sent_once_the_quota_is_spent(
         await asyncio.sleep(0)
         return httpx.Response(403, json=QUOTA_SPENT)
 
-    gap = _client.AnswerGap(GAP, clock=clock, sleep=sleep)
-    monkeypatch.setattr(_client, "answer_gap", gap)
+    monkeypatch.setattr(_client, "answer_gap", gap_on(clock, sleep))
     route = respx_mock.get(f"{BASE_URL}/data/v1/get/C/A/HS").mock(side_effect=respond)
     paced = AsyncClient(config, auth=auth, sleep=clock.sleep)
     calls = [
@@ -254,7 +426,7 @@ async def test_a_call_into_a_spent_quota_waits_no_gap_and_takes_no_turn(
     recorded gateway shape (conventions §10, kind 2).
     """
     paced = AsyncClient(config, auth=auth, sleep=clock.sleep)
-    _client._observe(httpx.Response(403, json=QUOTA_SPENT))
+    _client._observe(httpx.Response(403, json=QUOTA_SPENT, request=asked(LIVE_UPDATE)))
     with pytest.raises(RateLimitError, match="nothing was sent for GET"):
         await paced.get_answer("/data/v1/getLiveUpdate")
     assert clock.now == 100.0, "refused within the gap, without a wait"

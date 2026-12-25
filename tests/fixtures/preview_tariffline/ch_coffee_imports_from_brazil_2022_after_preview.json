@@ -1,0 +1,33 @@
+{
+  "recorded_at": "2026-12-25T20:40:14.134270Z",
+  "request": {
+    "body": null,
+    "body_base64": false,
+    "content_type": null,
+    "method": "GET",
+    "url": "https://comtradeapi.un.org/public/v1/previewTariffline/C/A/HS?reporterCode=757&period=2022&partnerCode=76&cmdCode=090111&flowCode=M"
+  },
+  "response": {
+    "body": "{ \"statusCode\": 429, \"message\": \"Rate limit is exceeded. Try again in 2 seconds.\" }",
+    "body_base64": false,
+    "headers": [
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "retry-after",
+        "2"
+      ],
+      [
+        "request-context",
+        "appId=cid-v1:993df4b0-3cc3-422a-8d3b-f9b8b3c00fa7"
+      ],
+      [
+        "date",
+        "Fri, 25 Dec 2026 20:40:14 GMT"
+      ]
+    ],
+    "status": 429
+  }
+}
