@@ -1895,7 +1895,7 @@ def test_calls_are_spaced_one_and_a_half_seconds_apart() -> None:
 async def test_upstreams_rate_limit_answer_is_a_rate_limit_error(
     replay_fixture: ReplayFixture,
 ) -> None:
-    """Recorded when calls were spaced exactly 1.0 s apart; core retries it after 1 s."""
+    """Recorded when calls were spaced exactly 1.0 s apart; ``Retry-After`` names 1 s."""
     route = replay_fixture("get", "count_rate_limited", match_params=COUNT_ONLY)
     once = AsyncClient(dataclasses.replace(config, retry=RetryPolicy(max_attempts=1)), auth=auth)
     with pytest.raises(RateLimitError) as info:
@@ -1912,10 +1912,15 @@ async def test_upstreams_rate_limit_answer_is_a_rate_limit_error(
 
 
 def test_read_timeout_is_three_minutes_the_rest_family_defaults() -> None:
-    """One read timeout of 180 s; core's 10 s for the connection, the write and the pool."""
+    """One read timeout of 180 s; core's 10 s for the connection, the write and the pool.
+
+    Core's retry policy stays but for its base: four attempts, with jitter, the first retry
+    1.5 to 3 s after the answer or the time-out (``tests/test_client.py``).
+    """
     assert READ_TIMEOUT == 180.0
     assert config.read_timeout == 180.0
-    assert config.retry.max_attempts == 4
+    assert config.retry == RetryPolicy(backoff_base=3.0)
+    assert (config.retry.max_attempts, config.retry.jitter) == (4, True)
 
 
 def _response(status: int, body: object) -> httpx.Response:
@@ -1980,6 +1985,9 @@ PACE_REFUSED = {"statusCode": 429, "message": "Rate limit is exceeded. Try again
 def test_the_policy_reads_the_quota_and_pace_answers_and_no_other() -> None:
     """The policy's ``spent`` hook: the 403's replenish time, a 429's seconds, nothing else.
 
+    The client's ``observe`` composes the policy's with the gap's, and its ``before_request``
+    too, as the refusal of the next test shows.
+
     NOT RECORDED: ``QUOTA_SPENT`` and the 403 "User not allowed", composed from the 403 the
     spec documents (conventions §10, kind 2); ``PACE_REFUSED`` and a 429 without its message,
     the recorded 429 changed in memory (kind 4); a 200 with a replenish time, of no shape
@@ -1995,8 +2003,11 @@ def test_the_policy_reads_the_quota_and_pace_answers_and_no_other() -> None:
     assert policy.spent(recorded) is None, "Retry-After rules"
     assert policy.spent(_response(429, PACE_REFUSED)) == 7.0
     assert policy.spent(_response(429, {"statusCode": 429})) == 1.0, "never the day-long window"
-    assert config.observe == policy.observe
-    assert config.before_request == policy.before_request
+    assert config.observe is not None
+    config.observe(_response(429, PACE_REFUSED))
+    snapshot = policy.snapshot()
+    assert snapshot is not None
+    assert snapshot.remaining == 0, "the client's hook hands each answer to the policy"
 
 
 @pytest.mark.rate_limited
