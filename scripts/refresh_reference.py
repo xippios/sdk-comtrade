@@ -14,7 +14,11 @@ fetched it, carries the time its entry was stored, when it was fetched (conventi
 list's record holds the value under the upstream parameter's name and, beside it, the
 fields upstream gives the value a text in (``text``; ``qtyAbbr`` and ``qtyDescription``;
 ``variable`` and ``description``), under upstream's names; a value without one is a record
-of one field. Every record is checked against its list's model, ``params.PACKAGED_LISTS``.
+of one field. Every record is checked against its list's model, ``params.PACKAGED_LISTS``,
+and every value of a reference file's rows against the row served: a row that the row model
+does not read, a key that it does not know, or a value that it gives back otherwise, a
+padded text stripped or a date cut say, stops the script before it writes. The four flags
+that ``TradeDataItems.json`` serves as text are the exception, declared in ``READ_AS_FLAGS``.
 What the fetches declare is UN Comtrade's:
 
 - ``LISTS_FROM_FILES`` come from UN Comtrade's public reference files, fetched through the
@@ -23,8 +27,7 @@ What the fetches declare is UN Comtrade's:
   ``ModeOfSupply.json`` and ``Frequency.json``, the ``qtyCode`` values of
   ``QuantityUnits.json`` (the codes ``qtyUnitCode`` carries) with their ``qtyAbbr`` and
   ``qtyDescription``, and the ``clCode`` values as the ``cmd:<clCode>`` categories of
-  ``ListofReferences.json`` with their ``variable`` and ``description``. A row the row
-  model does not read, or a key it does not know, stops the script.
+  ``ListofReferences.json`` with their ``variable`` and ``description``.
 - ``TABLES`` are reference files that are tables rather than value lists:
   ``Reporters.json``, ``partnerAreas.json``, ``TradeDataItems.json``,
   ``ListofReferences.json`` (the index of the reference files) and
@@ -32,8 +35,7 @@ What the fetches declare is UN Comtrade's:
   table the official ``comtradeapicall`` package (1.3.2, ``convertCountryIso3ToCode``)
   reads to map ISO alpha-3 codes to UN Comtrade's. Each row is parsed with its row model
   (``params.PACKAGED_TABLES``) and written by ``dump_upstream``, with the keys upstream
-  sent and no other: a key upstream leaves out of a row stays out, and a key the model
-  does not know stops the script.
+  sent and no other: a key upstream leaves out of a row stays out.
 - ``SUPPLEMENTS`` reconcile two of those with the spec, where the two disagree. The
   values the spec documents for ``flowCode`` are all added (``MIF`` and ``XIF`` are
   missing from ``tradeRegimes.json``). For ``clCode``, a value of the spec's enum is added
@@ -44,7 +46,8 @@ What the fetches declare is UN Comtrade's:
 - ``WITHIN_ENUM`` cuts ``freqCode`` to the values of the spec's enum of the same name,
   ``A`` and ``M``, which every task takes: a value that ``Frequency.json`` holds no row of
   stops the script before it writes, and a row whose id the enum does not list, ``Q``, is
-  left out, the list's ``note`` naming it with its text, one sentence per row.
+  left out, the list's ``note`` naming it with its text, one sentence per row. The ``note``
+  of a list that is cut and reconciled holds both, the rows left out before the exceptions.
 - ``SPEC_LISTS`` have no reference file. They are read from the snapshot of the spec,
   ``docs/upstream/apidocs/comtrade.json``, operation ``get``: the ``typeCode`` and
   ``breakdownMode`` enums and the names ``aggregateBy``'s description lists, each value
@@ -80,7 +83,7 @@ from xippios.core.refresh import Listed, Lists, run
 
 from xippios.comtrade import api
 from xippios.comtrade._client import SOURCE, client
-from xippios.comtrade.models import QuantityUnit, Reference, ReferenceCode
+from xippios.comtrade.models import QuantityUnit, Reference, ReferenceCode, TradeDataItem
 from xippios.comtrade.params import (
     PACKAGE,
     PACKAGED_LISTS,
@@ -105,27 +108,73 @@ Fetcher = Callable[[], Coroutine[Any, Any, tuple[Records, datetime]]]
 """An async fetcher of a list's records through ``api/``, with the file's ``retrieved_at``."""
 
 
-async def _rows[M: UpstreamModel](file: str, model: type[M]) -> tuple[list[M], datetime]:
-    """The rows of the reference file ``file`` as ``model`` and when the file was retrieved.
+READ_AS_FLAGS: dict[type[UpstreamModel], frozenset[str]] = {
+    TradeDataItem: frozenset(
+        {
+            "isInDataAPICommodity",
+            "isInDataAPIServices",
+            "isInBulkFileFinal",
+            "isInBulkFileTariffline",
+        }
+    ),
+}
+"""The fields that a row model reads into another form by design: a flag served as text.
 
-    A key the model does not know stops the script.
+``TradeDataItems.json`` serves ``"True"`` and ``"False"``
+(``docs/upstream/reference/TradeDataItems.json``), and the packaged table holds the booleans
+that ``TradeDataItem`` reads. A flag in any other spelling stops the script.
+"""
+
+
+def _changed(model: type[UpstreamModel], row: dict[str, Any], record: dict[str, Any]) -> list[str]:
+    """The keys of ``record``, the row's dump by ``model``, whose value is not the one served.
+
+    Both are compared as the JSON that a packaged file holds, so ``1`` is not ``true``, nor
+    ``"4"`` the number ``4``. A flag of ``READ_AS_FLAGS`` may be served as its text.
     """
-    endpoint = f"{FILES}{file}"
+    flags = READ_AS_FLAGS.get(model, frozenset())
+    return [
+        key
+        for key, value in record.items()
+        if json.dumps(row[key]) != json.dumps(value)
+        and not (key in flags and row[key] == str(value))
+    ]
+
+
+async def _rows[M: UpstreamModel](
+    file: str, model: type[M]
+) -> tuple[list[tuple[M, dict[str, Any]]], datetime]:
+    """The rows of the reference file ``file`` and when the file was retrieved.
+
+    Each row comes as ``model`` and as the record it is written as, the model's dump of the
+    keys upstream sent.
+
+    Raises:
+        SystemExit: The model does not know a key of a row, or changed a value. The message
+            names the row and the keys and no value: the nightly run fetches through here too,
+            and its log is public (conventions §10).
+    """
     answer = await api.reference_rows(file)
-    rows: list[M] = []
-    for row in answer.payload:
-        parsed = parse(model, row, source=SOURCE, endpoint=endpoint)
-        unknown = sorted(set(row) - set(parsed.dump_upstream()))
-        if unknown:
+    rows: list[tuple[M, dict[str, Any]]] = []
+    for position, row in enumerate(answer.payload, start=1):
+        parsed = parse(model, row, source=SOURCE, endpoint=f"{FILES}{file}")
+        dumped = parsed.dump_upstream()
+        if unknown := sorted(set(row) - set(dumped)):
             raise SystemExit(f"{file}: keys {unknown} are not in {model.__name__}")
-        rows.append(parsed)
+        record = {key: value for key, value in dumped.items() if key in row}
+        if changed := _changed(model, row, record):
+            raise SystemExit(
+                f"{file}: {model.__name__} changes the value of {changed} in row {position} of "
+                f"{len(answer.payload)}"
+            )
+        rows.append((parsed, record))
     return rows, answer.retrieved_at
 
 
 async def _coded(file: str, name: str) -> tuple[Records, datetime]:
     """The ``id`` of each row of ``file`` under the name ``name``, with its ``text``."""
     rows, retrieved_at = await _rows(file, ReferenceCode)
-    return [{name: row.id, "text": row.text} for row in rows], retrieved_at
+    return [{name: row.id, "text": row.text} for row, _ in rows], retrieved_at
 
 
 async def _cl_codes() -> tuple[Records, datetime]:
@@ -137,7 +186,7 @@ async def _cl_codes() -> tuple[Records, datetime]:
             "variable": ref.variable,
             "description": ref.description,
         }
-        for ref in references
+        for ref, _ in references
         if ref.category.startswith(prefix)
     ]
     return records, retrieved_at
@@ -151,7 +200,7 @@ async def _qty_codes() -> tuple[Records, datetime]:
             "qtyAbbr": unit.qty_abbr,
             "qtyDescription": unit.qty_description,
         }
-        for unit in units
+        for unit, _ in units
     ]
     return records, retrieved_at
 
@@ -488,20 +537,22 @@ def from_file(name: str) -> PackagedList:
 
     ``fetched`` is the file's ``retrieved_at``. A list of ``WITHIN_ENUM`` keeps the rows of
     its enum's values alone. A value the reconciliation adds keeps its value alone, since the
-    spec gives it no text; one it removes takes its record with it.
+    spec gives it no text; one it removes takes its record with it. The ``note`` holds a
+    sentence for each row left out and one for each exception of the reconciliation.
     """
     file, what, fetch = LISTS_FROM_FILES[name]
     records, fetched = sync(fetch)()
-    note = f"{what}."
+    left_out: list[str] = []
+    exceptions: list[str] = []
     if name in WITHIN_ENUM:
         records, left_out = _within_enum(name, file, records)
-        note = " ".join([note, *left_out])
     if name in SUPPLEMENTS:
         values, exceptions = _reconcile(name, [record[name] for record in records], _spec())
         by_value = {record[name]: record for record in records}
         records = [by_value.get(value, {name: value}) for value in values]
-        note = f"{what}, reconciled with {SUPPLEMENTS[name][0]}. {' '.join(exceptions)}"
-    return _value_list(name, f"{FILES}{file}", fetched, note.rstrip(), records)
+        what = f"{what}, reconciled with {SUPPLEMENTS[name][0]}"
+    note = " ".join([f"{what}.", *left_out, *exceptions])
+    return _value_list(name, f"{FILES}{file}", fetched, note, records)
 
 
 def from_spec(name: str) -> PackagedList:
@@ -516,28 +567,20 @@ def from_spec(name: str) -> PackagedList:
 
 
 def table(name: str) -> PackagedList:
-    """The table ``name``, fetched now: upstream's rows with the keys upstream sent.
+    """The table ``name``, fetched now: upstream's rows with the keys and values upstream sent.
 
-    ``fetched`` is the file's ``retrieved_at``, the time its cache entry was stored where
-    the client's cache answered.
+    The flags of ``READ_AS_FLAGS`` alone are written in another form. ``fetched`` is the
+    file's ``retrieved_at``, the time its cache entry was stored where the client's cache
+    answered.
     """
     file = TABLES[name]
-    model = PACKAGED_TABLES[name]
-    endpoint = f"{FILES}{file}"
-    answer = sync(api.reference_rows)(file)
-    records: list[dict[str, Any]] = []
-    for row in answer.payload:
-        dumped = parse(model, row, source=SOURCE, endpoint=endpoint).dump_upstream()
-        unknown = sorted(set(row) - set(dumped))
-        if unknown:
-            raise SystemExit(f"{file}: keys {unknown} are not in {model.__name__}")
-        records.append({key: value for key, value in dumped.items() if key in row})
+    rows, fetched = sync(_rows)(file, PACKAGED_TABLES[name])
     return PackagedList(
         param=name,
-        endpoint=endpoint,
-        fetched=answer.retrieved_at,
+        endpoint=f"{FILES}{file}",
+        fetched=fetched,
         note=TABLE_NOTES.get(name),
-        records=records,
+        records=[record for _, record in rows],
     )
 
 
