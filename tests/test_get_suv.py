@@ -295,7 +295,7 @@ def test_a_flow_the_document_does_not_list_is_refused_before_the_call(
         ({"cl_code": "EBSDMX"}, "'EBSDMX' is not a cl_code in the packaged clCode list"),
         (
             {"period": [str(year) for year in range(2010, 2023)]},
-            "period lists 13 periods; UN Comtrade takes at most 12",
+            "period lists 13 periods, more than the 12 that the package sends in one call",
         ),
         ({"period": "2022-06"}, "period '2022-06' is neither a year"),
         ({"cmd_code": "ALL"}, "cmd_code 'ALL' is not a HS product code"),

@@ -2,7 +2,7 @@
 
 Every task has its live smoke test here. The keyed tasks spend calls of the key's daily 500,
 the two of tariff lines one each; the public operations, ``get_comtrade_releases``,
-``get_world_share`` and the five ``_preview`` tasks, send no key, and ``list_commodities``
+``get_world_share`` and the six ``_preview`` tasks, send no key, and ``list_commodities``
 fetches a public reference file without it, while ``list_reporters``, ``list_partners``,
 ``list_codes``, ``list_classifications`` and ``list_trade_data_items`` answer from the
 packaged lists and send nothing. After a run, xippios-core's testing plugin prints the
@@ -375,3 +375,38 @@ async def test_get_trade_matrix_live() -> None:
     assert {row.classification_code for row in result.data} == {"TM"}
     assert all(isinstance(row.primary_value, Decimal) for row in result.data)
     assert result.meta.endpoint == "data/v1/getTradeMatrix"
+
+
+# The MBS series, one keyed request and one without the key
+# (https://github.com/xippios/sdk-comtrade/issues/43).
+
+
+US_AND_JP_2022: dict[str, Any] = {
+    "series_type": "T35.A.V.$",
+    "year": "2022",
+    "country_code": ["842", "392"],
+}
+
+
+async def test_get_mbs_live() -> None:
+    """Keyed: the 2022 total trade of the USA and Japan, ``T35``, the recorded query."""
+    result = await tasks.get_mbs_async(**US_AND_JP_2022)
+    assert {(row.country_code, row.trade_flow) for row in result.data} == {
+        (842, "M"), (842, "X"), (392, "M"), (392, "X"),
+    }  # fmt: skip
+    assert all(row.year == 2022 for row in result.data)
+    assert all(isinstance(row.value, Decimal) for row in result.data)
+    assert result.meta.endpoint == "data/v1/getMBS"
+
+
+async def test_get_mbs_preview_live() -> None:
+    """Keyless: June 2022 of the same series by month, the recorded query."""
+    result = await tasks.get_mbs_preview_async(
+        series_type="T35.M.V.$", country_code=["842", "392"], period="202206"
+    )
+    assert {(row.country_code, row.trade_flow) for row in result.data} == {
+        (842, "M"), (842, "X"), (392, "M"), (392, "X"),
+    }  # fmt: skip
+    assert all(row.period == "202206" for row in result.data)
+    assert all(isinstance(row.value, Decimal) for row in result.data)
+    assert result.meta.endpoint == "public/v1/getMBS"

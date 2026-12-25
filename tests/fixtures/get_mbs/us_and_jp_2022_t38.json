@@ -1,0 +1,69 @@
+{
+  "recorded_at": "2026-12-25T13:53:29.736354Z",
+  "request": {
+    "body": null,
+    "body_base64": false,
+    "content_type": null,
+    "method": "GET",
+    "url": "https://comtradeapi.un.org/data/v1/getMBS?series_type=T38.A.CF.&year=2022&country_code=842%2C392"
+  },
+  "response": {
+    "body": "{\"elapsedTime\":\"2.81 secs\",\"count\":4,\"data\":[{\"series_Type\":\"T38.A.CF.\",\"table_Type\":\"T38\",\"table_Type_Desc\":\"Conversion factors\",\"country_Code\":392,\"country_Type\":\"C\",\"country_English_Name\":\"Japan\",\"year\":2022,\"period_Type\":\"A\",\"period_Number\":0,\"period\":\"202252\",\"period_In_Date\":\"01/01/2022\",\"trade_Flow\":\"X\",\"trade_Flow_Desc\":\"Exports\",\"commodity_Classification\":\"\",\"commodity_Group_Code\":\"1\",\"commodity_Group_Name\":\"Total\",\"partner_Country_Code\":0,\"partner_Country_English_Name\":\"World\",\"base_Year\":null,\"currency_Type\":null,\"value\":0.00760467,\"value_Unit\":null,\"value_Type\":\"CF\",\"value_Type_Desc\":\"Conversion Factor\",\"estimation_Type\":\"A\",\"estimation_Type_Desc\":\"Actual\"},{\"series_Type\":\"T38.A.CF.\",\"table_Type\":\"T38\",\"table_Type_Desc\":\"Conversion factors\",\"country_Code\":392,\"country_Type\":\"C\",\"country_English_Name\":\"Japan\",\"year\":2022,\"period_Type\":\"A\",\"period_Number\":0,\"period\":\"202252\",\"period_In_Date\":\"01/01/2022\",\"trade_Flow\":\"M\",\"trade_Flow_Desc\":\"Imports\",\"commodity_Classification\":\"\",\"commodity_Group_Code\":\"1\",\"commodity_Group_Name\":\"Total\",\"partner_Country_Code\":0,\"partner_Country_English_Name\":\"World\",\"base_Year\":null,\"currency_Type\":null,\"value\":0.00760467,\"value_Unit\":null,\"value_Type\":\"CF\",\"value_Type_Desc\":\"Conversion Factor\",\"estimation_Type\":\"A\",\"estimation_Type_Desc\":\"Actual\"},{\"series_Type\":\"T38.A.CF.\",\"table_Type\":\"T38\",\"table_Type_Desc\":\"Conversion factors\",\"country_Code\":842,\"country_Type\":\"C\",\"country_English_Name\":\"United States\",\"year\":2022,\"period_Type\":\"A\",\"period_Number\":0,\"period\":\"202252\",\"period_In_Date\":\"01/01/2022\",\"trade_Flow\":\"M\",\"trade_Flow_Desc\":\"Imports\",\"commodity_Classification\":\"\",\"commodity_Group_Code\":\"1\",\"commodity_Group_Name\":\"Total\",\"partner_Country_Code\":0,\"partner_Country_English_Name\":\"World\",\"base_Year\":null,\"currency_Type\":null,\"value\":1.0,\"value_Unit\":null,\"value_Type\":\"CF\",\"value_Type_Desc\":\"Conversion Factor\",\"estimation_Type\":\"A\",\"estimation_Type_Desc\":\"Actual\"},{\"series_Type\":\"T38.A.CF.\",\"table_Type\":\"T38\",\"table_Type_Desc\":\"Conversion factors\",\"country_Code\":842,\"country_Type\":\"C\",\"country_English_Name\":\"United States\",\"year\":2022,\"period_Type\":\"A\",\"period_Number\":0,\"period\":\"202252\",\"period_In_Date\":\"01/01/2022\",\"trade_Flow\":\"X\",\"trade_Flow_Desc\":\"Exports\",\"commodity_Classification\":\"\",\"commodity_Group_Code\":\"1\",\"commodity_Group_Name\":\"Total\",\"partner_Country_Code\":0,\"partner_Country_English_Name\":\"World\",\"base_Year\":null,\"currency_Type\":null,\"value\":1.0,\"value_Unit\":null,\"value_Type\":\"CF\",\"value_Type_Desc\":\"Conversion Factor\",\"estimation_Type\":\"A\",\"estimation_Type_Desc\":\"Actual\"}],\"error\":\"\"}",
+    "body_base64": false,
+    "headers": [
+      [
+        "content-type",
+        "application/json; charset=utf-8"
+      ],
+      [
+        "request-context",
+        "appId=cid-v1:9b6e1d5a-3728-46ff-b743-6d33d23e54a6"
+      ],
+      [
+        "x-frame-options",
+        "deny"
+      ],
+      [
+        "x-content-type-options",
+        "nosniff"
+      ],
+      [
+        "x-xss-protection",
+        "1;mode=block"
+      ],
+      [
+        "strict-transport-security",
+        "max-age=31536000;includeSubDomains"
+      ],
+      [
+        "content-security-policy",
+        "frame-src 'self'"
+      ],
+      [
+        "x-permitted-cross-domain-policies",
+        "none"
+      ],
+      [
+        "referrer-policy",
+        "no-referrer-when-downgrade"
+      ],
+      [
+        "permissions-policy",
+        "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
+      ],
+      [
+        "x-ratelimit-remaining",
+        "0"
+      ],
+      [
+        "x-ratelimit-limit",
+        "1"
+      ],
+      [
+        "date",
+        "Fri, 25 Dec 2026 13:53:32 GMT"
+      ]
+    ],
+    "status": 200
+  }
+}
