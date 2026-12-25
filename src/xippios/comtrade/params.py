@@ -12,6 +12,7 @@ fields upstream words it in, under upstream's names, parsed into the list's mode
 against them, and the free-form ones by shape, before anything is sent (sdk-core ADR-0007);
 ``validate_datasets`` does the same for ``data/v1/getDa``, ``data/v1/getMetadata`` and
 ``data/v1/getDaTariffline``, ``validate_tariffline`` for ``data/v1/getTariffline``,
+``validate_suv`` for ``data/v1/getSUV``,
 ``validate_trade_balance`` and ``validate_bilateral_data`` for the Tools operations
 ``tools/v1/getTradeBalance`` and ``tools/v1/getBilateralData``, ``validate_world_share``
 for ``public/v1/getWorldShare`` and ``validate_preview`` for ``public/v1/preview`` and
@@ -57,6 +58,7 @@ from xippios.comtrade.codes import (
     MOT_CODES,
     PACKAGE,
     PARTNERS,
+    QTY_UNIT_CODES,
     REPORTERS,
     TYPE_CODES,
 )
@@ -89,6 +91,7 @@ __all__ = [
     "PACKAGED_LISTS",
     "PACKAGED_TABLES",
     "RECENT",
+    "SUV_FLOW_CODES",
     "TOOLS_CL_CODES",
     "TOOLS_FLOW_CODES",
     "UNANSWERED_CL_CODES",
@@ -110,6 +113,7 @@ __all__ = [
     "validate_get",
     "validate_preview",
     "validate_reference_category",
+    "validate_suv",
     "validate_tariffline",
     "validate_trade_balance",
     "validate_world_share",
@@ -355,6 +359,13 @@ _UNKNOWN_DIMENSION = (
 )
 """``UnknownCode``'s reason for a customs or transport code, whose upstream answer is unseen."""
 
+_UNKNOWN_UNIT = (
+    "UN Comtrade's answer to a quantity unit it does not have is not recorded, so the package "
+    "refuses it before the call, as it does an unknown area. list_codes({param!r}) lists every "
+    "code {tool}."
+)
+"""``UnknownCode``'s reason for a quantity unit code, whose upstream answer is unseen."""
+
 
 def _reason_of(reason: str, param: str) -> str:
     return reason.format(param=param, tool=over_mcp("list_codes"))
@@ -367,6 +378,7 @@ _LISTS: Mapping[str, tuple[PackagedCodes, str]] = {
     "flowCode": (FLOW_CODES, _reason_of(_REFUSED_UPSTREAM, "flowCode")),
     "customsCode": (CUSTOMS_CODES, _reason_of(_UNKNOWN_DIMENSION, "customsCode")),
     "motCode": (MOT_CODES, _reason_of(_UNKNOWN_DIMENSION, "motCode")),
+    "qtyUnitCode": (QTY_UNIT_CODES, _reason_of(_UNKNOWN_UNIT, "qtyUnitCode")),
     "aggregateBy": (AGGREGATE_BY, _reason_of(_SPEC_LIST, "aggregateBy")),
     "breakdownMode": (BREAKDOWN_MODES, _reason_of(_SPEC_LIST, "breakdownMode")),
 }
@@ -907,6 +919,114 @@ def validate_tariffline(
         mot_code=mot_code,
         include_desc=include_desc,
         max_records=max_records,
+    )
+
+
+SUV_FLOW_CODES: tuple[str, ...] = ("M", "X")
+"""The ``flowCode`` values ``data/v1/getSUV`` takes, one or a list, in either case.
+
+``docs/upstream/apidocs/comtrade.json`` words them "Allowed values (case-insensitive): M, X.
+Omit to not filter.", and upstream answered ``RX``, a flow of the packaged list, with HTTP 200
+and no row (``docs/upstream/OBSERVED.md``, "``getSUV`` answers a month and an unlisted flow with
+no row"), so ``get_suv`` refuses every other flow before the call.
+"""
+
+
+def _check_years(value: Codes | None) -> None:
+    """Refuse the first month of ``value``: ``data/v1/getSUV`` takes years alone.
+
+    The spec words its ``period`` "Year should be 4 digit year", and a month with ``M`` was
+    answered with HTTP 200 and no row (``docs/upstream/OBSERVED.md``, "``getSUV`` answers a month
+    and an unlisted flow with no row"). ``_check_period`` checked each period's shape before.
+    """
+    if value is None:
+        return
+    for member in map(str, _members("period", value)):
+        if len(member) == 6:
+            raise _refused(
+                f"period {member!r} is a month, and UN Comtrade's data/v1/getSUV takes years: it "
+                "answered a month with no row",
+                f"Ask for the year, {member[:4]!r}, with freq_code 'A'.",
+            )
+
+
+def _check_suv_flow(value: TextCodes | None) -> None:
+    """Refuse the first flow of ``value`` that is not one of ``SUV_FLOW_CODES``, in either case."""
+    if value is None:
+        return
+    for member in _members("flow_code", value):
+        if str(member).upper() not in SUV_FLOW_CODES:
+            raise _refused(
+                f"flow_code {member!r} is not a flow of UN Comtrade's data/v1/getSUV, which lists "
+                f"{' and '.join(map(repr, SUV_FLOW_CODES))} and answered another with no row",
+                "Leave flow_code out for both.",
+            )
+
+
+def _check_unit(value: str | None) -> None:
+    """Refuse a ``qty_unit_code`` that is not one code of the packaged ``qtyUnitCode`` list.
+
+    The spec words every other query parameter of ``data/v1/getSUV`` "Multi value input should
+    be in the form of csv" and this one "Quantity Unit Code" alone.
+    """
+    if value is None:
+        return
+    held: object = value  # a caller outside the types, a list among them, reaches this check
+    if isinstance(held, list | tuple) or (isinstance(held, str) and "," in held):
+        raise _refused(
+            f"qty_unit_code takes one quantity unit, not a list: {held!r}",
+            "Leave qty_unit_code out for every unit of a product.",
+        )
+    _check_list("qty_unit_code", value, "qtyUnitCode")
+
+
+def validate_suv(
+    type_code: str,
+    freq_code: str,
+    cl_code: str,
+    *,
+    period: Codes | None = None,
+    cmd_code: TextCodes | None = None,
+    flow_code: TextCodes | None = None,
+    qty_unit_code: str | None = None,
+) -> dict[str, Any]:
+    """Check the arguments of a ``data/v1/getSUV`` call before anything is sent.
+
+    ``validate_get``'s checks for the parameters the two share, ``period`` at most
+    ``MAX_PERIODS`` periods, one call's, though no recording shows ``getSUV`` refusing a 13th,
+    except that a month is refused with either ``freq_code``, that ``flow_code`` takes
+    ``SUV_FLOW_CODES`` alone and that ``"ALL"`` is refused by shape, as by every task but
+    ``count_data`` and ``get_data``. A year with ``freq_code`` ``"M"`` is refused as by every
+    task, though no recording shows what ``getSUV`` answers to it
+    (https://github.com/xippios/sdk-comtrade/issues/128). No HS edition is refused: the spec
+    lists ``"H0"`` to ``"H6"`` here, and no recording shows ``getSUV`` answering one.
+    ``qty_unit_code`` is one code of the packaged list. Values are never rewritten, and the
+    first problem ends the checks.
+
+    Returns:
+        The arguments that are set, under the task's parameter names, in signature order.
+
+    Raises:
+        UnknownCode: A code that its packaged list lacks (conventions §5).
+        InvalidRequestError: Any other first problem, and that nothing was sent.
+    """
+    _check_list("type_code", type_code, "typeCode")
+    _check_list("freq_code", freq_code, "freqCode")
+    _check_list("cl_code", cl_code, "clCode")
+    _check_period(period)
+    _check_years(period)
+    _check_frequency(freq_code, period)
+    _check_cmd_code(cmd_code, cl_code)
+    _check_suv_flow(flow_code)
+    _check_unit(qty_unit_code)
+    return _set(
+        type_code=type_code,
+        freq_code=freq_code,
+        cl_code=cl_code,
+        period=period,
+        cmd_code=cmd_code,
+        flow_code=flow_code,
+        qty_unit_code=qty_unit_code,
     )
 
 

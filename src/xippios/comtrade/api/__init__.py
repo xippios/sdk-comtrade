@@ -22,6 +22,7 @@ from xippios.comtrade.api.get_da import get_da
 from xippios.comtrade.api.get_da_tariffline import get_da_tariffline
 from xippios.comtrade.api.get_live_update import get_live_update
 from xippios.comtrade.api.get_metadata import get_metadata
+from xippios.comtrade.api.get_suv import get_suv
 from xippios.comtrade.api.get_tariffline import get_tariffline
 from xippios.comtrade.api.get_trade_balance import get_trade_balance
 from xippios.comtrade.api.get_world_share import get_world_share
@@ -38,6 +39,7 @@ __all__ = [
     "get_da_tariffline",
     "get_live_update",
     "get_metadata",
+    "get_suv",
     "get_tariffline",
     "get_trade_balance",
     "get_world_share",

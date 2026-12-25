@@ -86,6 +86,8 @@ __all__ = [
     "Reference",
     "ReferenceCode",
     "Reporter",
+    "SuvRecord",
+    "SuvResponse",
     "TradeBalanceRecord",
     "TradeBalanceResponse",
     "TradeDataCountResponse",
@@ -293,6 +295,53 @@ class TradeDataTarifflineResponse(UpstreamModel):
     elapsed_time: str = Field(validation_alias="elapsedTime")
     count: int
     data: list[TradeDataTarifflineRecord]
+    error: str
+
+
+class SuvRecord(UpstreamModel):
+    """The standard unit value of a product in a quantity unit, ``components.schemas.SuvRecord``.
+
+    "Standard unit value (SUV) and its range for one commodity / flow / period" (the spec):
+    ``suv`` with ``uv_min`` and ``uv_max``, per one ``qty_unit_abbr``. A product may have a
+    row for each of two units, ``"u"`` and ``"kg"``, and no row names a reporter. The snapshot
+    states no currency, so none is assumed here. ``classification_code`` is the classification
+    asked for, ``"HS"``, not an edition (``docs/upstream/OBSERVED.md``, "``getSUV`` answers a
+    row for each flow and quantity unit"), and ``is_uni_modal_distribution`` is upstream's
+    flag, which the spec does not explain.
+
+    Every field is required and may be null, as the schema has it: all twelve stand in every
+    recorded row, so a missing one is a ``ValidationError`` rather than a silent ``None``.
+    """
+
+    type_code: str | None = Field(validation_alias="typeCode")
+    freq_code: Annotated[str, NamedBy(FREQ_CODES)] | None = Field(validation_alias="freqCode")
+    period: str | None
+    flow_code: Annotated[str, NamedBy(FLOW_CODES)] | None = Field(validation_alias="flowCode")
+    classification_code: str | None = Field(validation_alias="classificationCode")
+    cmd_code: str | None = Field(validation_alias="cmdCode")
+    qty_unit_code: Annotated[int, NamedBy(QTY_UNIT_CODES)] | None = Field(
+        validation_alias="qtyUnitCode"
+    )
+    qty_unit_abbr: str | None = Field(validation_alias="qtyUnitAbbr")
+    uv_min: Decimal | None = Field(validation_alias="uvMin")
+    suv: Decimal | None
+    uv_max: Decimal | None = Field(validation_alias="uvMax")
+    is_uni_modal_distribution: bool | None = Field(validation_alias="isUniModalDistribution")
+
+
+class SuvResponse(UpstreamModel):
+    """The envelope of standard unit values, ``components.schemas.SuvResponse``.
+
+    Attributes:
+        elapsed_time: Server processing time as upstream words it, e.g. ``"0.09 secs"``.
+        count: "Number of items in data." (the spec).
+        data: The unit values.
+        error: Empty string on success.
+    """
+
+    elapsed_time: str = Field(validation_alias="elapsedTime")
+    count: int
+    data: list[SuvRecord]
     error: str
 
 

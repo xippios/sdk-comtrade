@@ -1,0 +1,69 @@
+{
+  "recorded_at": "2026-12-25T13:53:15.409830Z",
+  "request": {
+    "body": null,
+    "body_base64": false,
+    "content_type": null,
+    "method": "GET",
+    "url": "https://comtradeapi.un.org/data/v1/getSUV/C/A/HS?period=2022&cmdCode=010121%2C090111"
+  },
+  "response": {
+    "body": "{\"elapsedTime\":\"0.09 secs\",\"count\":6,\"data\":[{\"typeCode\":\"C\",\"freqCode\":\"A\",\"period\":\"2022\",\"flowCode\":\"M\",\"classificationCode\":\"HS\",\"cmdCode\":\"010121\",\"qtyUnitCode\":5,\"qtyUnitAbbr\":\"u\",\"uvMin\":468.9022181218265,\"suv\":33124.08902188208,\"uvMax\":2253889.9885291015,\"isUniModalDistribution\":false},{\"typeCode\":\"C\",\"freqCode\":\"A\",\"period\":\"2022\",\"flowCode\":\"M\",\"classificationCode\":\"HS\",\"cmdCode\":\"010121\",\"qtyUnitCode\":8,\"qtyUnitAbbr\":\"kg\",\"uvMin\":1.2577991522793117,\"suv\":67.39833638757139,\"uvMax\":3607.908804763319,\"isUniModalDistribution\":false},{\"typeCode\":\"C\",\"freqCode\":\"A\",\"period\":\"2022\",\"flowCode\":\"X\",\"classificationCode\":\"HS\",\"cmdCode\":\"010121\",\"qtyUnitCode\":5,\"qtyUnitAbbr\":\"u\",\"uvMin\":410.2449732195636,\"suv\":25000.0,\"uvMax\":1638574.2583884932,\"isUniModalDistribution\":false},{\"typeCode\":\"C\",\"freqCode\":\"A\",\"period\":\"2022\",\"flowCode\":\"X\",\"classificationCode\":\"HS\",\"cmdCode\":\"010121\",\"qtyUnitCode\":8,\"qtyUnitAbbr\":\"kg\",\"uvMin\":1.6209075202540453,\"suv\":59.98590358666666,\"uvMax\":2656.0253717264795,\"isUniModalDistribution\":false},{\"typeCode\":\"C\",\"freqCode\":\"A\",\"period\":\"2022\",\"flowCode\":\"M\",\"classificationCode\":\"HS\",\"cmdCode\":\"090111\",\"qtyUnitCode\":8,\"qtyUnitAbbr\":\"kg\",\"uvMin\":1.1653522387223338,\"suv\":5.109453573364739,\"uvMax\":18.243761585429006,\"isUniModalDistribution\":true},{\"typeCode\":\"C\",\"freqCode\":\"A\",\"period\":\"2022\",\"flowCode\":\"X\",\"classificationCode\":\"HS\",\"cmdCode\":\"090111\",\"qtyUnitCode\":8,\"qtyUnitAbbr\":\"kg\",\"uvMin\":1.1002054715020169,\"suv\":4.41436307150079,\"uvMax\":14.559261582628773,\"isUniModalDistribution\":true}],\"error\":\"\"}",
+    "body_base64": false,
+    "headers": [
+      [
+        "content-type",
+        "application/json; charset=utf-8"
+      ],
+      [
+        "request-context",
+        "appId=cid-v1:9b6e1d5a-3728-46ff-b743-6d33d23e54a6"
+      ],
+      [
+        "x-frame-options",
+        "deny"
+      ],
+      [
+        "x-content-type-options",
+        "nosniff"
+      ],
+      [
+        "x-xss-protection",
+        "1;mode=block"
+      ],
+      [
+        "strict-transport-security",
+        "max-age=31536000;includeSubDomains"
+      ],
+      [
+        "content-security-policy",
+        "frame-src 'self'"
+      ],
+      [
+        "x-permitted-cross-domain-policies",
+        "none"
+      ],
+      [
+        "referrer-policy",
+        "no-referrer-when-downgrade"
+      ],
+      [
+        "permissions-policy",
+        "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
+      ],
+      [
+        "x-ratelimit-remaining",
+        "0"
+      ],
+      [
+        "x-ratelimit-limit",
+        "1"
+      ],
+      [
+        "date",
+        "Fri, 25 Dec 2026 13:53:16 GMT"
+      ]
+    ],
+    "status": 200
+  }
+}

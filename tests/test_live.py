@@ -343,3 +343,17 @@ async def test_list_trade_data_items_live() -> None:
     """Answered from the packaged table, no request; ``LIVE_LISTS`` compares it with upstream's."""
     result = await tasks.list_trade_data_items_async()
     assert any(row.data_item == "primaryValue" for row in result.data)
+
+
+# The standard unit values with the key, one keyed request after the classification file, which
+# goes without the key (https://github.com/xippios/sdk-comtrade/issues/43).
+
+
+async def test_get_suv_live() -> None:
+    """Keyed: the 2022 unit values of 010121 and 090111, the recorded query."""
+    result = await tasks.get_suv_async("C", "A", "HS", period="2022", cmd_code=["010121", "090111"])
+    assert {row.cmd_code for row in result.data} == {"010121", "090111"}
+    assert {row.flow_code for row in result.data} == {"M", "X"}
+    assert all(row.period == "2022" for row in result.data)
+    assert all(isinstance(row.suv, Decimal) for row in result.data)
+    assert result.meta.endpoint == "data/v1/getSUV"

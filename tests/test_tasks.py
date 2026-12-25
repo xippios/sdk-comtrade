@@ -173,17 +173,19 @@ def test_the_key_is_the_one_variable_and_the_tool_set_takes_what_tasks_declares(
     assert "comtrade_list_" in tasks.MCP_INSTRUCTIONS
 
 
-TWENTY_TWO = [
+SERVED = [
     "count_data", "get_bilateral_data", "get_comtrade_releases", "get_data",
     "get_data_availability", "get_data_availability_preview", "get_data_preview",
-    "get_live_update", "get_metadata", "get_metadata_preview", "get_tariffline_availability",
-    "get_tariffline_availability_preview", "get_tariffline_data", "get_tariffline_data_preview",
-    "get_trade_balance", "get_world_share", "list_classifications", "list_codes",
-    "list_commodities", "list_partners", "list_reporters", "list_trade_data_items",
+    "get_live_update", "get_metadata", "get_metadata_preview", "get_suv",
+    "get_tariffline_availability", "get_tariffline_availability_preview", "get_tariffline_data",
+    "get_tariffline_data_preview", "get_trade_balance", "get_world_share",
+    "list_classifications", "list_codes", "list_commodities", "list_partners", "list_reporters",
+    "list_trade_data_items",
 ]  # fmt: skip
 """The tasks: UN Comtrade's operations that the package wraps, and the lists it packages; the
 five keyless ``_preview`` tasks, ``list_trade_data_items`` and the two keyed tasks of tariff
-lines joined in 0.5.0 (https://github.com/xippios/sdk-comtrade/issues/23, #25, #27, #24)."""
+lines joined in 0.5.0 (https://github.com/xippios/sdk-comtrade/issues/23, #25, #27, #24), and
+``get_suv`` in 0.6.0 (https://github.com/xippios/sdk-comtrade/issues/43)."""
 
 LEFT = [
     "get_bilateral_flows", "get_commodity_series", "get_mirror_flows", "get_top_partners",
@@ -204,7 +206,7 @@ async def test_no_task_fixes_filters_sorts_ranks_or_cuts_for_the_caller() -> Non
     import xippios.comtrade
     from xippios.comtrade import models, params
 
-    assert tasks.__all__ == TWENTY_TWO
+    assert tasks.__all__ == SERVED
     gone = {
         xippios.comtrade: LEFT,
         tasks: [*LEFT, *(f"{name}_async" for name in LEFT)],
@@ -218,7 +220,7 @@ async def test_no_task_fixes_filters_sorts_ranks_or_cuts_for_the_caller() -> Non
         assert not {"reporter", "partner"} & set(inspect.signature(task).parameters), task
     async with Client(server) as client:
         served = sorted(tool.name for tool in (await client.list_tools()).tools)
-    assert served == [f"comtrade_{name}" for name in TWENTY_TWO]
+    assert served == [f"comtrade_{name}" for name in SERVED]
 
 
 # Switzerland (reporter 757 in Reporters.json) exports to the World in 2023, all products.
@@ -3989,7 +3991,7 @@ def test_public_routes_end_to_end(replay_fixture: ReplayFixture) -> None:
 
 
 NOT_WRAPPED_YET: dict[int, tuple[str, ...]] = {
-    43: ("data/v1/getSUV", "data/v1/getTradeMatrix", "data/v1/getMBS", "public/v1/getMBS"),
+    43: ("data/v1/getTradeMatrix", "data/v1/getMBS", "public/v1/getMBS"),
     44: (
         "bulk/v1/get",
         "bulk/v1/file",
@@ -4021,7 +4023,7 @@ def _spec_operations() -> list[str]:
 
 def test_the_readme_scope_names_every_operation_once() -> None:
     """The README's ``## Scope`` names each of the 29 operations of UN Comtrade's five API
-    products once, by its path: the fifteen that the package wraps, the five keyless ones of
+    products once, by its path: the sixteen that the package wraps, the five keyless ones of
     the Public product and the two of tariff lines among them, and each that it does not
     wrap yet in a bullet with its public issue. Each documented choice of a wrapped operation
     that a caller cannot make stands in a bullet of its own with its public issue,
@@ -4049,15 +4051,16 @@ def test_the_readme_scope_names_every_operation_once() -> None:
             "preview_tariffline",
             "get_tariffline",
             "get_da_tariffline",
+            "get_suv",
         )
     } | {api.public.GET_METADATA, api.public.GET_DA, api.public.GET_DA_TARIFFLINE}
     not_wrapped = {operation for names in NOT_WRAPPED_YET.values() for operation in names}
     assert len(operations) == len(set(operations)) == 29
     assert set(operations) == wrapped | not_wrapped
-    assert len(wrapped) == 15
+    assert len(wrapped) == 16
     words = " ".join(scope.split())
-    assert "the package wraps fifteen of the 29 operations" in words
-    assert "The fourteen operations that no task wraps yet" in words
+    assert "the package wraps sixteen of the 29 operations" in words
+    assert "The thirteen operations that no task wraps yet" in words
     assert not wrapped & not_wrapped
     spans = re.findall(r"`([^`\n]+)`", scope)
     for operation in operations:
