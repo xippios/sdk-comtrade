@@ -8,10 +8,10 @@ and the public operations under ``public/v1``, so they never send the key) by
 the payload, with the time the answer was retrieved, which a task hands to its
 ``ResultMeta`` (sdk-core ADR-0037). No composition and no defaults beyond upstream's
 own. The reference is the snapshot in ``docs/upstream/``. ``public`` is the module of the
-Public product's keyless twins of ``data/v1/getMetadata``, ``data/v1/getDa`` and
-``data/v1/getDaTariffline``, whose wrappers carry the names of those operations' wrappers
-(conventions §2): ``api.public.get_metadata`` beside ``api.get_metadata`` and
-``api.public.get_da_tariffline`` beside ``api.get_da_tariffline``.
+Public product's keyless twins of ``data/v1/getMetadata``, ``data/v1/getDa``,
+``data/v1/getDaTariffline`` and ``data/v1/getMBS``, whose wrappers carry the names of those
+operations' wrappers (conventions §2): ``api.public.get_metadata`` beside
+``api.get_metadata`` and ``api.public.get_da_tariffline`` beside ``api.get_da_tariffline``.
 """
 
 from xippios.comtrade.api import public
@@ -21,6 +21,7 @@ from xippios.comtrade.api.get_comtrade_releases import get_comtrade_releases
 from xippios.comtrade.api.get_da import get_da
 from xippios.comtrade.api.get_da_tariffline import get_da_tariffline
 from xippios.comtrade.api.get_live_update import get_live_update
+from xippios.comtrade.api.get_mbs import get_mbs
 from xippios.comtrade.api.get_metadata import get_metadata
 from xippios.comtrade.api.get_suv import get_suv
 from xippios.comtrade.api.get_tariffline import get_tariffline
@@ -39,6 +40,7 @@ __all__ = [
     "get_da",
     "get_da_tariffline",
     "get_live_update",
+    "get_mbs",
     "get_metadata",
     "get_suv",
     "get_tariffline",

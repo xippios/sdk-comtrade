@@ -27,7 +27,9 @@ codes declare the packaged list that names them, ``NamedBy`` of a declaration in
 each code of its rows in ``meta.names``, and a code the list lacks is said in
 ``meta.notes`` rather than refused. A list's own code, whose name stands on its record
 beside it, takes no mark. ``classification_code``, ``type_code`` and ``cmd_code`` take
-none: their lists hold no words, and ``cmdCode`` has no packaged list.
+none: their lists hold no words, and ``cmdCode`` has no packaged list. The codes of
+``MbsRecord`` are of the MBS, which has no packaged list: each whose name upstream sends beside
+it is marked with that field, so ``meta.names`` takes nothing for it.
 """
 
 import re
@@ -75,6 +77,8 @@ __all__ = [
     "FreqCodeValue",
     "LiveUpdateRecord",
     "LiveUpdateResponse",
+    "MbsRecord",
+    "MbsResponse",
     "MetadataDataset",
     "MetadataNote",
     "MetadataResponse",
@@ -1411,4 +1415,109 @@ class WorldShareResponse(UpstreamModel):
     elapsed_time: str = Field(validation_alias="elapsedTime")
     count: int
     data: list[WorldShare]
+    error: str
+
+
+_US_DATE = re.compile(r"(\d{1,2})/(\d{1,2})/(\d{4})")
+
+
+def _us_date(value: Any) -> Any:
+    """``"6/01/2022"``, the ``period_In_Date`` that getMBS prints for June 2022, as a date.
+
+    Month first, with one digit or two, read by hand, so the process locale plays no part. A
+    text of another form, or that names no day, fails the read, so no date that upstream sent
+    turns into ``None``.
+
+    Raises:
+        ValueError: The text is no date as ``"6/01/2022"``.
+    """
+    if not isinstance(value, str):
+        return value
+    match = _US_DATE.fullmatch(value)
+    if match is None:
+        raise ValueError(f"{value!r} is no date as '6/01/2022', the month first")
+    month, day, year = (int(part) for part in match.groups())
+    return date(year, month, day)
+
+
+class MbsRecord(UpstreamModel):
+    """One value of an MBS series, ``components.schemas.MbsRecord``.
+
+    "One Monthly Bulletin of Statistics (MBS) observation." (the spec): the ``value`` of one
+    country, trade flow and period. Every field the schema lists, under its upstream name in
+    snake case; upstream spells the fields of this operation ``series_Type`` and
+    ``period_In_Date``. The codes are the MBS's own, and each but ``country_type`` and
+    ``period_type`` has its name in the field beside it, in upstream's words.
+
+    On the recorded rows of ``T35``, total trade, ``currency_type`` is ``"$"`` and
+    ``value_unit`` ``"M"``, and on those of ``T38``, conversion factors, both are ``None``. The
+    snapshot explains neither, so the package converts and scales nothing. An annual row carries
+    ``period`` ``"202252"``, ``period_number`` 0 and ``period_in_date`` the first of January, a
+    monthly one ``"202206"``, 6 and the first of its month; no quarterly row is recorded.
+    ``commodity_classification`` is empty on every recorded row (``docs/upstream/OBSERVED.md``,
+    "``getMBS`` answers an annual row and a monthly one").
+
+    Every field is required, and may be null where the schema has it so: all 26 stand in every
+    recorded row, so a missing one is a ``ValidationError`` rather than a silent ``None``.
+    """
+
+    series_type: str | None = Field(validation_alias="series_Type")
+    table_type: Annotated[str, NamedBy("table_type_desc")] | None = Field(
+        validation_alias="table_Type"
+    )
+    table_type_desc: str | None = Field(validation_alias="table_Type_Desc")
+    country_code: Annotated[int, NamedBy("country_english_name")] = Field(
+        validation_alias="country_Code"
+    )
+    country_type: str | None = Field(validation_alias="country_Type")
+    country_english_name: str | None = Field(validation_alias="country_English_Name")
+    year: int
+    period_type: str | None = Field(validation_alias="period_Type")
+    period_number: int = Field(validation_alias="period_Number")
+    period: str | None
+    period_in_date: Annotated[date | None, BeforeValidator(_us_date)] = Field(
+        validation_alias="period_In_Date"
+    )
+    trade_flow: Annotated[str, NamedBy("trade_flow_desc")] | None = Field(
+        validation_alias="trade_Flow"
+    )
+    trade_flow_desc: str | None = Field(validation_alias="trade_Flow_Desc")
+    commodity_classification: str | None = Field(validation_alias="commodity_Classification")
+    commodity_group_code: Annotated[str, NamedBy("commodity_group_name")] | None = Field(
+        validation_alias="commodity_Group_Code"
+    )
+    commodity_group_name: str | None = Field(validation_alias="commodity_Group_Name")
+    partner_country_code: Annotated[int, NamedBy("partner_country_english_name")] = Field(
+        validation_alias="partner_Country_Code"
+    )
+    partner_country_english_name: str | None = Field(
+        validation_alias="partner_Country_English_Name"
+    )
+    base_year: int | None = Field(validation_alias="base_Year")
+    currency_type: str | None = Field(validation_alias="currency_Type")
+    value: Decimal | None
+    value_unit: str | None = Field(validation_alias="value_Unit")
+    value_type: Annotated[str, NamedBy("value_type_desc")] | None = Field(
+        validation_alias="value_Type"
+    )
+    value_type_desc: str | None = Field(validation_alias="value_Type_Desc")
+    estimation_type: Annotated[str, NamedBy("estimation_type_desc")] | None = Field(
+        validation_alias="estimation_Type"
+    )
+    estimation_type_desc: str | None = Field(validation_alias="estimation_Type_Desc")
+
+
+class MbsResponse(UpstreamModel):
+    """The envelope of the MBS series, ``components.schemas.MbsResponse``.
+
+    Attributes:
+        elapsed_time: Server processing time as upstream words it, e.g. ``"2.14 secs"``.
+        count: "Number of items in data." (the spec).
+        data: The observations.
+        error: Empty string on success.
+    """
+
+    elapsed_time: str = Field(validation_alias="elapsedTime")
+    count: int
+    data: list[MbsRecord]
     error: str
