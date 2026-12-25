@@ -276,12 +276,15 @@ series.meta.total, series.meta.notes  # None, and [] where every year holds a ro
 values a recording shows filtering, and refuse any other before the call. The client keeps
 the reference files for the life of the process and the keyed answers for
 five minutes, so a repeated call spends no call of the daily quota. A free key allows 1
-call per second and 500 calls per day, and `countOnly` calls count; the client spaces
-calls 1.5 s apart (upstream's gateway refuses some calls spaced exactly 1 s apart) and
-counts no calls, so the daily quota is yours to track: once upstream answers that it is
-spent, the client sends no keyed call until the time upstream names and raises
-`RateLimitError` instead, while the keyless operations and reference files, which spend
-none of it, go on.
+call per second and 500 calls per day, and `countOnly` calls count. The client sends a call,
+with the key or without, no sooner than 1.5 s after the end of the answer before it, since
+upstream's gateway refuses some calls spaced exactly 1 s apart and one that follows a slow
+answer closely, and it retries no sooner than 1.5 s after an HTTP 429, a server error or a
+failure in transit. Of calls made at once, the next goes 1.5 s after the start of one whose
+answer is still to come. The client counts no calls, so the daily quota is yours to track:
+once upstream answers that it is spent, the client sends no keyed call until the time
+upstream names and raises `RateLimitError` instead, while the keyless operations and
+reference files, which spend none of it, go on.
 
 ## MCP
 

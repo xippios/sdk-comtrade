@@ -10,13 +10,20 @@ limiter, and the same instance serves the sync facades and the MCP server.
 Limits of a Basic Individual (free) key, ``docs/upstream/help/subscriptions.md``: 1 call
 per second, 500 calls per day, 100,000 records per call. Upstream's own headers agree
 (``x-ratelimit-limit: 1`` and ``x-ratelimit-operation-limit: 60`` on the recorded backend
-answers). The bucket below spaces calls 1.5 s apart (``RATE_LIMIT``). The client counts no
-calls against the daily quota; ``policy`` reacts to upstream's answers: once upstream
-answers 403 "Quota will be replenished in HH:MM:SS", no keyed call is sent until then.
-``countOnly`` calls count against the quota too; the keyless calls spend none of it.
+answers). The bucket below spaces the starts of requests 1.5 s apart (``RATE_LIMIT``),
+``answer_gap`` holds a call as long from the end of the answer before it, and ``RETRY`` a
+retry. The client counts no calls against the daily quota; ``policy`` reacts to upstream's
+answers: once upstream answers 403 "Quota will be replenished in HH:MM:SS", no keyed call is
+sent until then. ``countOnly`` calls count against the quota too; the keyless calls spend
+none of it.
 """
 
+import asyncio
+import math
 import re
+import threading
+import time
+from collections.abc import Awaitable, Callable
 
 import httpx
 from xippios.core import (
@@ -29,6 +36,7 @@ from xippios.core import (
     QuotaPolicy,
     RateLimit,
     RateLimitError,
+    RetryPolicy,
     XippiosError,
     parse_retry_after,
 )
@@ -50,15 +58,91 @@ RATE_LIMIT = RateLimit(per_minute=40, burst=1)
 
 The gateway's one-second window is not exact: spaced exactly 1.0 s apart, half the calls
 drew HTTP 429, and spaced 1.5 s apart a few (``docs/upstream/OBSERVED.md``, "Calls spaced
-1.0 s apart draw HTTP 429"). Core retries a 429 after ``Retry-After``; every retry is
-another call.
+1.0 s apart draw HTTP 429"). Core's limiter counts from the start of the request before, so
+``answer_gap`` holds the same time from the end of its answer. Every retry is another call.
 """
 READ_TIMEOUT = 180.0
 """The client's one read timeout, 180 s where the family's is 60 s (conventions §6).
 
 A ``countOnly`` count over all reporters outlasted 60 s once (``docs/upstream/OBSERVED.md``,
-"A broad count can outlast a minute"). Core's retry policy stays: a timed-out attempt it
-retries is another call against the daily quota.
+"A broad count can outlast a minute"). Core's four attempts stay (``RETRY``): a timed-out
+attempt that is retried is another call against the daily quota.
+"""
+
+
+class AnswerGap:
+    """Holds a call back until ``seconds`` have passed since the end of the last answer.
+
+    Core's limiter spaces the starts of requests alone, so a request after a slow answer could
+    follow it closely and draw HTTP 429 (``docs/upstream/OBSERVED.md``, "A request 0.26 s after
+    a slow answer draws HTTP 429"). ``observe`` dates the end of each answer, its body read,
+    and ``before_request`` waits, for a request without the key as for one with it. They are the
+    client's two hooks, composed with ``policy``'s below (sdk-core ADR-0037). Core's testing
+    plugin does not switch this wait off in an offline test, so ``tests/conftest.py`` does.
+
+    A call that passes takes its turn, so calls made at once pass ``seconds`` apart, and each
+    asks again once its wait is over, so an answer that ended meanwhile holds it back anew. The
+    lock guards the turn, since the sync facades and a server's loop share the one client.
+
+    Three requests it does not hold back from the end of the answer before them:
+
+    - A retry passes no ``before_request``: ``RETRY`` gives it its gap from the answer it
+      follows, and the limiter alone spaces it from another call.
+    - The first request after an attempt that no answer ended, one that timed out or failed in
+      transit, which reaches no hook: a retry waits ``RETRY``'s delay, and the next call the
+      limiter's spacing from that attempt's start alone.
+    - A call made beside one whose answer takes longer than ``seconds``: it goes ``seconds``
+      after that one's turn, while the answer is still to come.
+
+    Args:
+        seconds: The gap; 0.0 holds nothing back.
+        clock: Monotonic time source in seconds, replaceable in tests.
+        sleep: Async sleep, replaceable in tests.
+    """
+
+    def __init__(
+        self,
+        seconds: float,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> None:
+        self.seconds = seconds
+        self._clock = clock
+        self._sleep = sleep
+        self._last = -math.inf  # the end of the last answer, or a later turn
+        self._lock = threading.Lock()
+
+    def observe(self, response: httpx.Response) -> None:
+        """Date the end of ``response``, whatever its status: the ``ClientConfig.observe`` hook."""
+        with self._lock:
+            self._last = self._clock()
+
+    async def before_request(self, request: httpx.Request) -> None:
+        """Wait out the gap, then take the turn: the ``ClientConfig.before_request`` hook."""
+        while (wait := self._turn()) > 0:
+            await self._sleep(wait)
+
+    def _turn(self) -> float:
+        """The seconds left of the gap, or 0.0 with the turn taken."""
+        with self._lock:
+            now = self._clock()
+            wait = self._last + self.seconds - now
+            if wait > 0:
+                return wait
+            self._last = now
+            return 0.0
+
+
+answer_gap = AnswerGap(60 / RATE_LIMIT.per_minute)
+"""The client's gap, 1.5 s: ``RATE_LIMIT``'s spacing, held from the end of an answer."""
+RETRY = RetryPolicy(backoff_base=2 * answer_gap.seconds)
+"""Core's retry policy, its first delay at least the gap of ``answer_gap``.
+
+A retry passes no ``before_request``, so its delay is its gap. Core draws a delay from its half
+to its whole, so the base of 3 s, twice the gap, gives 1.5 to 3 s before the first retry, 3 to
+6 s before the second and 6 to 12 s before the third. ``Retry-After`` counts where it is longer,
+and upstream's 1 s is not.
 """
 
 _REPLENISHED = re.compile(r"replenished in (\d+):(\d{2}):(\d{2})", re.IGNORECASE)
@@ -204,24 +288,44 @@ public operations under ``public/v1`` match no prefix and stay out, so a release
 always comes from upstream. Only HTTP 200 answers are kept.
 """
 
-config = policy.install(
-    ClientConfig(
-        source=SOURCE,
-        version=__version__,
-        base_url=BASE_URL,
-        read_timeout=READ_TIMEOUT,
-        rate_limit=RATE_LIMIT,
-        # 64 entries: every file ListofReferences.json lists, and room for the keyed reads.
-        cache=MemoryCache(lifetimes=CACHE_LIFETIMES, maxsize=64),
-        classify=classify,
-    )
+
+async def _before_request(request: httpx.Request) -> None:
+    """``policy``'s hook, then ``answer_gap``'s.
+
+    The policy comes first, since its pause can outlast the gap, and a call that it refuses
+    sends nothing and takes no turn.
+    """
+    await policy.before_request(request)
+    await answer_gap.before_request(request)
+
+
+def _observe(response: httpx.Response) -> None:
+    """``answer_gap``'s hook, then ``policy``'s: the end is dated before the answer is read."""
+    answer_gap.observe(response)
+    policy.observe(response)
+
+
+# The hooks of policy.install(config), each composed with answer_gap's: install replaces the
+# hooks that a config has, so a source with hooks of its own composes them itself.
+config = ClientConfig(
+    source=SOURCE,
+    version=__version__,
+    base_url=BASE_URL,
+    read_timeout=READ_TIMEOUT,
+    retry=RETRY,
+    rate_limit=RATE_LIMIT,
+    # 64 entries: every file ListofReferences.json lists, and room for the keyed reads.
+    cache=MemoryCache(lifetimes=CACHE_LIFETIMES, maxsize=64),
+    classify=classify,
+    before_request=_before_request,
+    observe=_observe,
 )
 # The key is read from the environment on the first request, never at import. The
 # reference files under files/v1/app/reference/ are public: the Help Center links them
 # without a key and scripts/refresh_upstream.py fetches them without one. api.reference
 # passes auth=None, so a reference refresh never sends the key or spends quota; it takes
-# RATE_LIMIT's pace alone, and a spent key quota does not hold it back, since policy skips
-# a request sent with auth=None. The public operations under public/v1
+# the pace alone, RATE_LIMIT's and answer_gap's, and a spent key quota does not hold it back,
+# since policy skips a request sent with auth=None. The public operations under public/v1
 # (getComtradeReleases, getWorldShare), where public.json's security makes a key optional
 # and its info says "No subscription key required", pass auth=None the same way and take
 # the pace alone.
@@ -235,7 +339,10 @@ __all__ = [
     "ENV_VARS",
     "RATE_LIMIT",
     "READ_TIMEOUT",
+    "RETRY",
     "SOURCE",
+    "AnswerGap",
+    "answer_gap",
     "auth",
     "classify",
     "client",
