@@ -48,6 +48,59 @@ Probe: 2026-12-04, `data/v1/get` with `countOnly`; samples
 `tests/fixtures/get/count_cl_code_h0_ch_1995.json`, the slow answer, and
 `tests/fixtures/get/count_cl_code_h1_ch_2000_rate_limited.json`, the refusal.
 
+### A preview 1.5 s after an answer of `preview` draws HTTP 429
+
+`public/v1/previewTariffline`, sent 1.5 s after the end of an answer of `public/v1/preview`, as
+the client then held every call, drew HTTP 429 with `Retry-After: 2` and
+`{ "statusCode": 429, "message": "Rate limit is exceeded. Try again in 2 seconds." }`, which ended
+1.666 s after the answer before it. `public/v1/preview` sent so after itself drew the same header
+and body, 1.662 s after. The clock that the client counts by ran slow on the machine of the run,
+where its 1.5 s took about 1.64 s, so the two refusals hold for 1.5 s too.
+
+Two runs of the live tests on the same day asked `preview` and then `previewTariffline` so with
+the client's log on. The log of each shows the refusal, and the retry was answered
+(https://github.com/xippios/sdk-comtrade/issues/138). Four more runs, one without the key, one
+with it and two nightly ones of 0.5.0, each sent one request more than their tests name. The same
+refusal would explain that, but their logs name none.
+
+`previewTariffline` was answered both times that it was asked 3 s after the end of an answer of
+`preview`, with 45 rows for 2021 and 47 for 2023. That is the shortest wait after `preview` that
+a recording shows answered: none shows either preview asked 2 s after it, nor `preview` asked 3 s
+after itself. The 2 s that the refusal names count from the refusal, so they end about 3.7 s after
+the answer before it.
+
+After an answer of `previewTariffline` both previews were answered, sent at the same 1.5 s of the
+client's, which were about 1.64 s: the answer of `preview` ended 1.932 s after it, and that of
+`previewTariffline` 7.253 s after it. So the two show nothing for 1.5 s exactly, and the run cannot
+tell why they were answered. In the run an answer of `previewTariffline` took about 2.4 to 5.6 s
+to come and one of `preview` about 0.3 to 1.1 s, so a gateway that counts from a request's arrival
+would answer so, and so would one with a rule for `preview` alone. The first could refuse a preview
+after a fast answer of `previewTariffline`, and the one for 2023 was fast, its `elapsedTime`
+1.09 s.
+
+The Help Center explains the message by "a substantial volume of Data Preview requests"
+(`help/what-is-data-preview.md`), which can be every caller's, and names no pace. The run asked
+each of its five pairs once, so a single answer can be chance. At the client's 1.5 s after
+`preview` a preview was refused in each of the four cases seen, two in the run and two in the live
+tests' logs. `previewTariffline` 3 s after `preview` was answered twice of two, and each preview
+after `previewTariffline` once of one.
+
+`previewTariffline` answered 2018, 2019 and 2020 with HTTP 200, `count` 0 and no row. Two of the
+three were the first request of their pair, 90 s after the answer before it, so no pace explains
+it.
+
+Probe: 2026-12-04 and 2026-12-25, `public/v1/preview` and `public/v1/previewTariffline`, without
+the key; samples
+`tests/fixtures/preview_tariffline/ch_coffee_imports_from_brazil_2022_after_preview.json` and
+`tests/fixtures/preview/ch_exports_2018_after_preview.json`, the two refusals,
+`tests/fixtures/preview_tariffline/ch_coffee_imports_from_brazil_2018_after_preview_tariffline.json`,
+the answer without a row after `previewTariffline`, and
+`tests/fixtures/preview/ch_exports_2023.json` with
+`tests/fixtures/preview_tariffline/ch_coffee_imports_from_brazil_2023.json`, asked 3 s after it,
+both recorded 2026-12-04. The seven other answers of 2026-12-25 have the shapes of these and are
+kept in no fixture: https://github.com/xippios/sdk-comtrade/issues/138#issuecomment-8076098775
+lists the ten with their times.
+
 ### An unknown key: HTTP 401
 
 A key that the gateway does not know answers HTTP 401 with `{"statusCode": 401, "message":

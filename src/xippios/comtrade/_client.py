@@ -11,11 +11,11 @@ Limits of a Basic Individual (free) key, ``docs/upstream/help/subscriptions.md``
 per second, 500 calls per day, 100,000 records per call. Upstream's own headers agree
 (``x-ratelimit-limit: 1`` and ``x-ratelimit-operation-limit: 60`` on the recorded backend
 answers). The bucket below spaces the starts of requests 1.5 s apart (``RATE_LIMIT``),
-``answer_gap`` holds a call as long from the end of the answer before it, and ``RETRY`` a
-retry. The client counts no calls against the daily quota; ``policy`` reacts to upstream's
-answers: once upstream answers 403 "Quota will be replenished in HH:MM:SS", no keyed call is
-sent until then. ``countOnly`` calls count against the quota too; the keyless calls spend
-none of it.
+``answer_gap`` holds a call as long from the end of the answer before it, and a preview 3 s from
+the end of a preview's (``PREVIEW_GAP``), and ``RETRY`` holds a retry. The client counts no calls
+against the daily quota; ``policy`` reacts to upstream's answers: once upstream answers 403
+"Quota will be replenished in HH:MM:SS", no keyed call is sent until then. ``countOnly`` calls
+count against the quota too; the keyless calls spend none of it.
 """
 
 import asyncio
@@ -68,6 +68,26 @@ A ``countOnly`` count over all reporters outlasted 60 s once (``docs/upstream/OB
 "A broad count can outlast a minute"). Core's four attempts stay (``RETRY``): a timed-out
 attempt that is retried is another call against the daily quota.
 """
+PREVIEW_GAP = 3.0
+"""The seconds from the end of a preview's answer to the next preview, where another call waits
+1.5 s.
+
+The gateway refused a call to ``public/v1/preview`` or ``public/v1/previewTariffline`` that left
+1.5 s after an answer of ``preview``, and answered one that left 3 s after it
+(``docs/upstream/OBSERVED.md``, "A preview 1.5 s after an answer of `preview` draws HTTP 429").
+No recording shows a shorter wait answered there. An answer of ``previewTariffline`` holds a
+preview back alike. Each preview was answered once about 1.64 s after one, but in that run such an
+answer took longer to come than one of ``preview``, so a gateway that counts from a request's
+arrival would answer there too. It could refuse a preview after a fast one, which came in another
+recording.
+"""
+_PREVIEWS = "/public/v1/preview"
+"""What the paths of the two previews start with, and no other operation's."""
+
+
+def _is_preview(request: httpx.Request) -> bool:
+    """Whether ``request`` asks ``public/v1/preview`` or ``public/v1/previewTariffline``."""
+    return request.url.path.startswith(_PREVIEWS)
 
 
 class AnswerGap:
@@ -80,24 +100,31 @@ class AnswerGap:
     client's two hooks below call them beside ``policy``'s (sdk-core ADR-0037). Core's testing
     plugin does not switch this wait off in an offline test, so ``tests/conftest.py`` does.
 
-    A call that passes takes its turn, so calls made at once pass ``seconds`` apart, and each
-    asks again once its wait is over, so an answer that ended meanwhile holds it back anew. They
-    pass in no set order: the waiting calls wake together and the first to ask takes the turn,
-    so a call can be overtaken by one made after it, more than once. The lock guards the turn,
-    since the sync facades and a server's loop share the one client.
+    A call to one of the two previews waits for ``preview_seconds`` besides, from the end of the
+    last answer of either, a refusal among them, whatever was answered since. A call to any other
+    operation waits for ``seconds`` alone.
+
+    A call that passes takes its turn, so calls made at once pass ``seconds`` apart, two previews
+    ``preview_seconds``, and each asks again once its wait is over, so an answer that ended
+    meanwhile holds it back anew. They pass in no set order: the waiting calls wake together and
+    the first to ask takes the turn, so a call can be overtaken by one made after it, more than
+    once. The lock guards the turn, since the sync facades and a server's loop share the one
+    client.
 
     Three requests it does not hold back from the end of the answer before them:
 
     - A retry passes no ``before_request``: ``RETRY`` gives it its gap from the answer it
-      follows, and the limiter alone spaces it from another call.
+      follows, a preview's as any other's, and the limiter alone spaces it from another call.
     - The first request after an attempt that no answer ended, one that timed out or failed in
       transit, which reaches no hook: a retry waits ``RETRY``'s delay, and the next call the
       limiter's spacing from that attempt's start alone.
     - A call made beside one whose answer takes longer than ``seconds``: it goes ``seconds``
-      after that one's turn, while the answer is still to come.
+      after that one's turn, while the answer is still to come, and a preview beside a preview
+      ``preview_seconds`` after it.
 
     Args:
         seconds: The gap; 0.0 holds nothing back.
+        preview_seconds: The gap between two previews; 0.0 holds a preview as any other call.
         clock: Monotonic time source in seconds, replaceable in tests.
         sleep: Async sleep for the wait, replaceable in tests.
     """
@@ -106,40 +133,51 @@ class AnswerGap:
         self,
         seconds: float,
         *,
+        preview_seconds: float = 0.0,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self.seconds = seconds
+        self.preview_seconds = preview_seconds
         self.sleep = sleep
         self._clock = clock
         self._last = -math.inf  # the end of the last answer, or a later turn
+        self._last_preview = -math.inf  # the same of the two previews alone
         self._lock = threading.Lock()
 
     def observe(self, response: httpx.Response) -> None:
         """Date the end of ``response``, whatever its status."""
         with self._lock:
-            self._last = self._clock()
+            self._date(response.request, self._clock())
 
-    def turn(self) -> float:
-        """The seconds left of the gap, or 0.0 with the turn taken."""
+    def turn(self, request: httpx.Request) -> float:
+        """The seconds that ``request`` still waits, or 0.0 with the turn taken."""
         with self._lock:
             now = self._clock()
             wait = self._last + self.seconds - now
+            if _is_preview(request):
+                wait = max(wait, self._last_preview + self.preview_seconds - now)
             if wait > 0:
                 return wait
-            self._last = now
+            self._date(request, now)
             return 0.0
 
+    def _date(self, request: httpx.Request, now: float) -> None:
+        self._last = now
+        if _is_preview(request):
+            self._last_preview = now
 
-answer_gap = AnswerGap(60 / RATE_LIMIT.per_minute)
-"""The client's gap, 1.5 s: ``RATE_LIMIT``'s spacing, held from the end of an answer."""
+
+answer_gap = AnswerGap(60 / RATE_LIMIT.per_minute, preview_seconds=PREVIEW_GAP)
+"""The client's gap, 1.5 s: ``RATE_LIMIT``'s spacing, held from the end of an answer. Between two
+previews it is ``PREVIEW_GAP``."""
 RETRY = RetryPolicy(backoff_base=2 * answer_gap.seconds)
 """Core's retry policy, its first delay at least the gap of ``answer_gap``.
 
 A retry passes no ``before_request``, so its delay is its gap. Core draws a delay from its half
 to its whole, so the base of 3 s, twice the gap, gives 1.5 to 3 s before the first retry, 3 to
-6 s before the second and 6 to 12 s before the third. ``Retry-After`` counts where it is longer,
-and upstream's 1 s is not.
+6 s before the second and 6 to 12 s before the third. ``Retry-After`` counts where it is longer:
+upstream's 1 s never is, and the 2 s that it names to a preview is where the first draw is shorter.
 """
 
 _REPLENISHED = re.compile(r"replenished in (\d+):(\d{2}):(\d{2})", re.IGNORECASE)
@@ -298,7 +336,7 @@ async def _before_request(request: httpx.Request) -> None:
     beside one is asked again.
     """
     await policy.before_request(request)
-    while (wait := answer_gap.turn()) > 0:
+    while (wait := answer_gap.turn(request)) > 0:
         await answer_gap.sleep(wait)
         await policy.before_request(request)
 
@@ -341,6 +379,7 @@ __all__ = [
     "BASE_URL",
     "CACHE_LIFETIMES",
     "ENV_VARS",
+    "PREVIEW_GAP",
     "RATE_LIMIT",
     "READ_TIMEOUT",
     "RETRY",

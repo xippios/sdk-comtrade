@@ -18,8 +18,10 @@ their paths repeat those of the keyed wrappers, and their fixtures stand under
 src/xippios/comtrade/
   _client.py       also the daily quota's policy, CACHE_LIFETIMES, the cache's lifetime of
                    each path prefix, READ_TIMEOUT, the one read timeout of 180 s, AnswerGap,
-                   the wait from the end of an answer to the next call, and RETRY, whose first
-                   delay is at least that wait
+                   the wait from the end of an answer to the next call, PREVIEW_GAP, the longer
+                   one from the answer of public/v1/preview or public/v1/previewTariffline to
+                   the next call to either, and RETRY, whose first delay is at least the wait
+                   after any answer
   errors.py        RECORD_LIMIT, MAX_PERIODS, NARROW, what closes core's QueryTooLarge after
                    get_data's count, over_mcp, which names a task's MCP tool in a refusal, and
                    SERIES, core's Ceiling of get_data's periods, 120 and MCP_SERIES_PERIODS on
@@ -120,9 +122,10 @@ tests/
                    documentation's new address and the package's own text not its old
                    host
   test_client.py   the pace of _client.py on a clock of the test's own, offline: the gap
-                   after a slow answer, with the key and without, a retry's after a 429 and
-                   after a time-out, that of calls made at once, and the refusal of a call
-                   that waits it out while the daily quota is spent; tests/conftest.py
+                   after a slow answer, with the key and without, the longer one between two
+                   previews, which no other operation keeps, a retry's after a 429 and after
+                   a time-out, that of calls made at once, and the refusal of a call that
+                   waits it out while the daily quota is spent; tests/conftest.py
                    switches the package's gap and backoff off in every offline test that is
                    not marked rate_limited
 docs/

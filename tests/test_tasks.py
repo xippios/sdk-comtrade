@@ -5246,6 +5246,20 @@ def test_get_tariffline_data_preview_answers_the_tariff_lines_without_the_key(
     assert sorted(map(json.dumps, preview)) == sorted(map(json.dumps, keyed))
 
 
+def test_get_tariffline_data_preview_answers_a_year_without_a_row_with_an_empty_list(
+    replay_fixture: ReplayFixture,
+) -> None:
+    """``public/v1/previewTariffline`` answers the query of the 47 tariff lines with HTTP 200 and
+    no row for 2018 (``docs/upstream/OBSERVED.md``, "A preview 1.5 s after an answer of `preview`
+    draws HTTP 429")."""
+    replay_fixture(
+        "preview_tariffline", "ch_coffee_imports_from_brazil_2018_after_preview_tariffline"
+    )
+    result = tasks.get_tariffline_data_preview(**{**CH_COFFEE_FROM_BRAZIL_2023, "period": "2018"})
+    assert result.data == []
+    assert result.meta.total is None
+
+
 def test_the_twins_answer_what_their_keyed_operations_answer(
     replay_fixture: ReplayFixture, fixtures_dir: Path
 ) -> None:

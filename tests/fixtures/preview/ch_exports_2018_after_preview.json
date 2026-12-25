@@ -1,0 +1,33 @@
+{
+  "recorded_at": "2026-12-25T20:44:59.258909Z",
+  "request": {
+    "body": null,
+    "body_base64": false,
+    "content_type": null,
+    "method": "GET",
+    "url": "https://comtradeapi.un.org/public/v1/preview/C/A/HS?reporterCode=757&period=2018&partnerCode=0&cmdCode=TOTAL&flowCode=X"
+  },
+  "response": {
+    "body": "{ \"statusCode\": 429, \"message\": \"Rate limit is exceeded. Try again in 2 seconds.\" }",
+    "body_base64": false,
+    "headers": [
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "retry-after",
+        "2"
+      ],
+      [
+        "request-context",
+        "appId=cid-v1:993df4b0-3cc3-422a-8d3b-f9b8b3c00fa7"
+      ],
+      [
+        "date",
+        "Fri, 25 Dec 2026 20:45:00 GMT"
+      ]
+    ],
+    "status": 429
+  }
+}
