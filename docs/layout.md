@@ -68,10 +68,14 @@ src/xippios/comtrade/
                    TradeDataItems and ListofReferences; the package holds no enums.py
 scripts/
   record_values.py what upstream answers where no recording shows it, to a value the package
-                   accepts or on an operation that no wrapper serves yet: each request
-                   sent once through the package's client, never retried, PACE after the
-                   answer before it, its cap in the code, each answer kept as a recording
-                   with a row of its manifest
+                   accepts, on an operation that no wrapper serves yet or to one request
+                   straight after another: now public/v1/preview and
+                   public/v1/previewTariffline, without the key, in five pairs, each after the
+                   other and after itself; each request sent once through the package's client,
+                   never retried, the client's own gap, PACE or WINDOW after the answer before
+                   it, its cap in the code, each answer, a 429 without the key among them, kept
+                   as a recording with a row of its manifest, which gives the seconds between
+                   two answers
 tests/
   fixtures/        recorded exchanges, <wrapper>/<case>.json, one directory per wrapper and
                    reference/ for the reference files, never hand-written
@@ -102,13 +106,14 @@ tests/
                    link or the kept file its reason names, each row's note and an
                    article's Markdown
   test_record_values.py  the recording script, offline, answered from memory by the
-                   package's recordings: its cap, its order, its requests as the OpenAPI
-                   documents spell them, each narrow, none a recording's, the one of
-                   data/v1/get as its wrapper sends it, its stops at its cap, on a 429, a
-                   401 to the key, the quota's 403, a 5xx it does not probe and a transport
-                   failure, and what it keeps of each answer, an empty one, a refusal, the
-                   5xx it probes, a 403 that names no quota and a keyless request's 401
-                   among them; and its pace, against a slow server on this machine
+                   package's recordings on a clock of the test's own: its cap, its order, its
+                   requests as the wrappers of the two previews send them, none a recording's,
+                   the wait before each, its stops at its cap, on a 429 or a 401 to the key,
+                   the quota's 403, a 5xx it does not probe and a transport failure, and what
+                   it keeps of each answer, a 429 or a 401 without the key, an empty one, a
+                   refusal, the 500 it probes and a 403 that names no quota among them; and
+                   the client's gap and the script's pace, against a slow server on this
+                   machine
   test_observed.py docs/upstream/OBSERVED.md as committed: each note's probe, operation
                    and sample, the dates of its samples, that the package's own text
                    dates no answer outside it, and that the copier answers name the

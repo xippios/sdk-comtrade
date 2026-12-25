@@ -1,65 +1,71 @@
 """Record what UN Comtrade answers where no recording shows it, each request once.
 
-The package accepts values that no recording shows upstream answering with rows, and UN
-Comtrade documents operations that no task wraps yet. One run asks each once and keeps its
-answer as a fixture, ``REQUESTS`` in this order, none of them a request that a recording
-under ``tests/fixtures/`` answers already. ``REQUESTS`` holds one run's, which its own
-recordings answer once it ran, until a next run replaces them. These are the first requests
-of four operations, ``data/v1/getSUV``, ``data/v1/getTradeMatrix``, ``data/v1/getMBS`` and
-``public/v1/getMBS`` (https://github.com/xippios/sdk-comtrade/issues/43):
+One run asks each request of ``REQUESTS`` once, in this order, and keeps its answer as a fixture,
+none of them a request that a recording under ``tests/fixtures/`` answers already. ``REQUESTS``
+holds one run's, which its own recordings answer once it ran, until a next run replaces them.
+These show what UN Comtrade answers to one preview straight after another
+(https://github.com/xippios/sdk-comtrade/issues/138): in the live tests
+``public/v1/previewTariffline`` drew an HTTP 429 after ``public/v1/preview``, though the client
+sent it 1.5 s after the end of that answer. They are five pairs, 10 requests:
 
-- 4 with the key, for rows: ``getSUV`` for the unit values of ``010121`` and ``090111`` in
-  2022; ``getTradeMatrix`` for Switzerland's 2023 exports to the World, their total and the
-  ten one-digit codes; and ``getMBS`` for the USA and Japan in 2022, in its table ``T35`` and
-  in ``T38``.
-- 3 without the key, on ``public/v1/getMBS``: the query of ``T35`` that the keyed operation
-  is asked; June 2022 by ``period``, whose month the document words as ``YYYYMM`` while its
-  example row holds ``202252``; and the year 2022 without ``series_type``, which this
-  document alone leaves optional.
-- 4 with the key: ``getSUV`` for June 2022, since its document takes ``freqCode`` ``M`` and
-  words ``period`` as a year; then what the document of each keyed operation excludes, for
-  its refusal: the flow ``RX`` on ``getSUV``, which lists ``M`` and ``X``, the classification
-  ``HS`` on ``getTradeMatrix``, which lists ``TM`` alone, and ``getMBS`` without
-  ``series_type``, which it requires.
-- 1 with the key, last: ``data/v1/get`` in the classification ``TM`` for the query of the
-  trade matrix, for whether the two answer the same rows.
+- ``preview`` and then ``previewTariffline`` at the client's own gap, the case of the live tests.
+- The same pair at ``PACE``.
+- ``previewTariffline`` and then ``preview`` at the client's gap.
+- ``preview`` after itself, and ``previewTariffline`` after itself, at the client's gap.
 
-That is ``LIMIT``, 12 requests: ``KEYED``, 9, with the key, and ``KEYLESS``, 3, without it. A
-run that sends the key checks ``COMTRADE_API_KEY`` by name before it starts and never reads
-it. Each request is sent by core's ``send_once`` through this package's client: once, never
-retried, never answered from the cache and never stored in it (sdk-core ADR-0066, decision 3).
-So a run makes at most 12 attempts, 9 of them calls of the key's daily quota. No wrapper of
-the four operations exists before their recordings, so each request takes its path and its
-parameters' names from ``docs/upstream/apidocs/``, in the document's order.
+Each request is the query of its preview's live test, which a recording answers for 2023, in a
+year of its own from 2018 to 2022: one reporter, one partner, one period and one product code, so
+each answer is small. That the gateway counts a request alike whatever its year is an assumption.
 
-None of the four operations documents ``maxRecords``, so each request is narrow by its own
-parameters, a year or a month with its products or its areas. An answer is kept whole up to
-core's bound of 32 MiB, and its line gives its bytes: one whose file passes the 256 KiB that
-CI takes stays in the folder and is no fixture.
+That is ``LIMIT``, 10 requests, ``KEYLESS``, all of them without the key and ``KEYED``, none, with
+it. Each is sent by core's ``send_once`` through this package's client: once, never retried, never
+answered from the cache and never stored in it (sdk-core ADR-0066, decision 3). So a run makes at
+most 10 attempts, none of them a call of the key's daily quota. A run that sends the key checks
+``COMTRADE_API_KEY`` by name before it starts and never reads it. This one needs none.
 
-The run waits ``PACE``, 3 s, after each answer before it sends the next request, whatever
-pace the client keeps of its own: an HTTP 429 was stored 0.26 s after a slow answer.
+Each request waits from the end of the answer before it, as its ``after`` says:
+
+- ``"gap"``: the run adds nothing, and the client's own ``answer_gap`` alone holds the request
+  back, 1.5 s by the client's clock, as it holds a caller's: ``send_once`` passes the client's
+  ``before_request`` and its ``observe`` as any request does (sdk-core ADR-0037, decision 6).
+- ``"pace"``: ``PACE``, 3 s, whatever pace the client keeps of its own.
+- ``"window"``: ``WINDOW``, 90 s, before the first request of a pair, so that no pair is refused
+  for what the one before it spent.
+
+The first request of a run waits for nothing, so start one no sooner than ``WINDOW`` after any
+other request to UN Comtrade from the same address. The waits alone take a little over six
+minutes.
 
 ``--keep DIR`` runs it once: each answer is written to DIR as it arrives, as the fixture
 ``<wrapper>/<case>.json`` that core's ``write_fixture`` lays out, so that a fixture the
-package keeps is copied to ``tests/fixtures/`` as it stands, with its line in
-``manifest.tsv``: its number, the issue it answers, the fixture, whether the key was sent,
-the status, the content type, the bytes, upstream's ``count``, the rows of ``data`` and the
-time it was recorded. The run stops after the answer that ends it, which it keeps: HTTP 429,
-an HTTP 401 to a request sent with the key, an HTTP 403 that names the quota, or a 5xx, but
-the HTTP 500 that a request probes (``Request.probes_500``), as each request of the four
-operations does: UN Comtrade answers some values with it while it serves the others. It
-stops at a failure in transit, at an answer it cannot keep and at ``LIMIT``, and is not sent
-again: a folder that holds a manifest is refused. An empty answer and a refusal are answers,
-kept, and the run goes on, and so is an HTTP 403 that names no quota, such as the "User not
-allowed" that the spec gives ``getTradeMatrix`` for a free key not on its allow-list, and an
-HTTP 401 or 403 to a request sent without the key, which says that its operation needs one.
-A run that met no stop ends with ``sent 12 requests`` and returns 0, an HTTP 500 it went on
-after or a refusal among its answers, so the status of each is read from the manifest. An
-HTTP 401 to any request with the key ends the run, even where it means that one operation is
-closed to the key.
+package keeps is copied to ``tests/fixtures/`` as it stands, with its line in ``manifest.tsv``:
 
-Run from the repository root, with ``COMTRADE_API_KEY`` set::
+- its number, the issue it answers, the fixture and whether the key was sent;
+- the status, the content type, the bytes, upstream's ``count`` and the rows of ``data``;
+- the time it was recorded, by the machine's date;
+- the wait that its request's ``after`` names, in seconds: ``PACE``, ``WINDOW`` or the client's
+  gap. It is the wait asked for and no measured time: the client counts its gap by
+  ``time.monotonic``, so where that clock runs slow the request left later than this says;
+- the seconds from the end of the answer before it to the end of its own, by ``now``: the one
+  measured time between two answers. The times they were recorded at give none, since a
+  correction of the machine's date can fall between two of those.
+
+An answer is kept whole up to core's bound of 32 MiB, and its line gives its bytes: one whose file
+passes the 256 KiB that CI takes stays in the folder and is no fixture.
+
+The run stops after the answer that ends it, which it keeps: an HTTP 429 or an HTTP 401 to a
+request sent with the key, an HTTP 403 that names the quota, or a 5xx, but an HTTP 500 to a
+request that probes it (``Request.probes_500``), which none of this run's does. It stops at a
+failure in transit, at an answer it cannot keep and at ``LIMIT``, and is not sent again: a folder
+that holds a manifest is refused. An empty answer and a refusal are answers, kept, and the run
+goes on, and so are an HTTP 403 that names no quota and an HTTP 401 or 403 to a request sent
+without the key, which says that its operation needs one. An HTTP 429 to a request sent without
+the key is the answer that the pairs are asked for: it is kept with its headers, ``Retry-After``
+among them, and its body, and the run goes on to the next request at that one's wait. A run that
+met no stop ends with ``sent 10 requests`` and returns 0, a refusal among its answers or not, so
+the status of each is read from the manifest.
+
+Run from the repository root::
 
     uv run python scripts/record_values.py --keep .local/record-values
 """
@@ -71,19 +77,20 @@ import sys
 import time
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from xippios.core import XippiosError
 from xippios.core.testing import fixture_from_response, fixture_path, send_once, write_fixture
 
+from xippios.comtrade import _client
 from xippios.comtrade._client import API_KEY_ENV, BASE_URL, client
-from xippios.comtrade.api.get import ENDPOINT as GET
+from xippios.comtrade.api.preview import ENDPOINT as PREVIEW
+from xippios.comtrade.api.preview_tariffline import ENDPOINT as PREVIEW_TARIFFLINE
 
-GET_SUV = "data/v1/getSUV"
-GET_TRADE_MATRIX = "data/v1/getTradeMatrix"
-GET_MBS = "data/v1/getMBS"
-PUBLIC_GET_MBS = "public/v1/getMBS"
+After = Literal["gap", "pace", "window"]
+"""What holds a request back from the end of the answer before it: the client's own gap alone,
+``PACE`` or ``WINDOW``."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -91,18 +98,19 @@ class Request:
     """One request of a run and the fixture its answer is kept as.
 
     Attributes:
-        issue: The public issue of sdk-comtrade whose question the answer settles, e.g. 43.
+        issue: The public issue of sdk-comtrade whose question the answer settles, e.g. 138.
         wrapper: The fixture's directory, the wrapper of its operation or the name that its
-            wrapper takes (conventions §10), e.g. ``"get_suv"``, or ``"public_get_mbs"`` for
+            wrapper takes (conventions §10), e.g. ``"preview"``, or ``"public_get_mbs"`` for
             a wrapper of ``api/public.py``.
-        case: The fixture's name, e.g. ``"horses_and_coffee_2022"``.
-        path: The request's path, e.g. ``"/data/v1/getSUV/C/A/HS"``.
+        case: The fixture's name, e.g. ``"ch_exports_2022"``.
+        path: The request's path, e.g. ``"/public/v1/preview/C/A/HS"``.
         params: Its query, in upstream's spelling and order.
         keyed: Whether the key is sent; the public operations go without it.
         settles: What its answer settles.
         probes_500: Whether HTTP 500 is an answer it probes, one that answered its value or
             its breadth before, or that an operation never recorded may give: that answer is
             kept and the run goes on; another 5xx ends the run.
+        after: What it waits for after the end of the answer before it, e.g. ``"gap"``.
     """
 
     issue: int
@@ -113,109 +121,118 @@ class Request:
     keyed: bool
     settles: str
     probes_500: bool = False
+    after: After = "pace"
 
 
-HORSES_AND_COFFEE = {"period": "2022", "cmdCode": "010121,090111"}
-"""The unit values of ``010121``, purebred horses, and ``090111``, coffee, in 2022: the
-product and the year of the document's example row, and a second product beside it. ``getSUV``
-takes no reporter, so the products and the year narrow it."""
-
-CH_EXPORTS_BY_SECTION = {
-    "reporterCode": "757", "period": "2023", "partnerCode": "0",
-    "cmdCode": "TOTAL,0,1,2,3,4,5,6,7,8,9", "flowCode": "X",
-}  # fmt: skip
-"""Switzerland's 2023 exports to the World: ``TOTAL``, which ``data/v1/get`` counts once in
-``TM`` (``tests/fixtures/get/count_cl_code_tm.json``), and the ten one-digit codes, since the
-document of ``getTradeMatrix`` words its ``cmdCode`` as a code of the classification ``S3``."""
-
-US_AND_JP_2022 = {"year": "2022", "country_code": "842,392"}
-"""The USA in 2022, the area and the year of the document's example row, and Japan, which has
-a currency to convert in ``T38``, the table of conversion factors."""
-
-T35 = {"series_type": "T35.A.V.$", **US_AND_JP_2022}
-T38 = {"series_type": "T38.A.CF.", **US_AND_JP_2022}
-NO_SERIES_TYPE = {**US_AND_JP_2022, "period_type": "A"}
-
-
-def _get_suv(case: str, settles: str, *, freq_code: str = "A", **changed: str) -> Request:
-    """A keyed request of ``getSUV`` for ``HORSES_AND_COFFEE``, its query as ``changed``."""
+def _preview(year: str, case: str, after: After, settles: str) -> Request:
+    """The data preview of Switzerland's exports to the World in ``year``, their total row."""
     return Request(
-        43, "get_suv", f"horses_and_coffee_{case}", f"/{GET_SUV}/C/{freq_code}/HS",
-        {**HORSES_AND_COFFEE, **changed}, True, settles, probes_500=True,
+        138, "preview", f"ch_exports_{year}{case}", f"/{PREVIEW}/C/A/HS",
+        {
+            "reporterCode": "757", "period": year, "partnerCode": "0", "cmdCode": "TOTAL",
+            "flowCode": "X",
+        },
+        False, settles, after=after,
     )  # fmt: skip
 
 
-def _get_mbs(case: str, params: dict[str, str], settles: str, *, keyed: bool) -> Request:
-    """A request of ``getMBS`` for the USA and Japan, the keyed one or its keyless twin."""
-    wrapper, endpoint = ("get_mbs", GET_MBS) if keyed else ("public_get_mbs", PUBLIC_GET_MBS)
+def _preview_tariffline(year: str, case: str, after: After, settles: str) -> Request:
+    """The tariff-line preview of Switzerland's coffee imports from Brazil in ``year``.
+
+    The product is ``090111``, 47 rows and 30 KB in 2023.
+    """
     return Request(
-        43, wrapper, f"us_and_jp_{case}", f"/{endpoint}", params, keyed, settles,
-        probes_500=True,
+        138, "preview_tariffline", f"ch_coffee_imports_from_brazil_{year}{case}",
+        f"/{PREVIEW_TARIFFLINE}/C/A/HS",
+        {
+            "reporterCode": "757", "period": year, "partnerCode": "76", "cmdCode": "090111",
+            "flowCode": "M",
+        },
+        False, settles, after=after,
     )  # fmt: skip
 
+
+FIRST = "the answer that the pair's second request follows"
 
 REQUESTS: tuple[Request, ...] = (
-    _get_suv("2022", "whether the key reaches getSUV, and the shape of its rows"),
-    Request(
-        43, "get_trade_matrix", "ch_exports_2023_by_section", f"/{GET_TRADE_MATRIX}/C/A/TM",
-        CH_EXPORTS_BY_SECTION, True,
-        "whether the key reaches getTradeMatrix, and the shape of its rows", probes_500=True,
+    _preview("2022", "", "window", FIRST),
+    _preview_tariffline(
+        "2022", "_after_preview", "gap",
+        "how previewTariffline refuses a request at the client's gap after preview",
     ),
-    _get_mbs("2022_t35", T35, "whether the key reaches getMBS, and the rows of T35", keyed=True),
-    _get_mbs("2022_t38", T38, "the rows of T38, the conversion factors", keyed=True),
-    _get_mbs(
-        "2022_t35", T35, "whether the keyless getMBS answers what the keyed one does", keyed=False
+    _preview("2021", "", "window", FIRST),
+    _preview_tariffline(
+        "2021", "_after_preview_at_pace", "pace",
+        "whether previewTariffline answers at PACE after preview",
     ),
-    _get_mbs(
-        "202206_t35",
-        {"series_type": "T35.M.V.$", "country_code": "842,392", "period": "202206"},
-        "whether period takes a month as YYYYMM, and the rows of a month", keyed=False,
+    _preview_tariffline("2020", "", "window", FIRST),
+    _preview(
+        "2020", "_after_preview_tariffline", "gap",
+        "whether preview answers at the client's gap after previewTariffline",
     ),
-    _get_mbs(
-        "2022_no_series_type", NO_SERIES_TYPE,
-        "what the keyless getMBS answers without series_type, optional there", keyed=False,
+    _preview("2019", "", "window", FIRST),
+    _preview(
+        "2018", "_after_preview", "gap", "whether preview answers at the client's gap after itself"
     ),
-    _get_suv(
-        "202206", "whether getSUV takes a month, its period worded as a year",
-        freq_code="M", period="202206",
-    ),
-    _get_suv(
-        "2022_flow_code_rx", "how getSUV refuses a flow that its document does not list",
-        flowCode="RX",
-    ),
-    Request(
-        43, "get_trade_matrix", "ch_exports_2023_cl_code_hs", f"/{GET_TRADE_MATRIX}/C/A/HS",
-        {**CH_EXPORTS_BY_SECTION, "cmdCode": "TOTAL"}, True,
-        "how getTradeMatrix refuses a classification other than TM", probes_500=True,
-    ),
-    _get_mbs(
-        "2022_no_series_type", NO_SERIES_TYPE,
-        "how the keyed getMBS refuses a query without series_type, required there", keyed=True,
-    ),
-    Request(
-        43, "get", "ch_exports_2023_by_section_cl_code_tm", f"/{GET}/C/A/TM",
-        CH_EXPORTS_BY_SECTION, True,
-        "whether data/v1/get answers in TM the rows that getTradeMatrix answers",
+    _preview_tariffline("2019", "", "window", FIRST),
+    _preview_tariffline(
+        "2018", "_after_preview_tariffline", "gap",
+        "whether previewTariffline answers at the client's gap after itself",
     ),
 )  # fmt: skip
-"""Each request of a run, in its order: the rows of the four operations first, so that a run
-which stops early has kept them, then a month of unit values and the refusals. ``data/v1/get``
-comes last: it is compared with the trade matrix, no new wrapper needs it, and it alone probes
-no HTTP 500, so its own leaves no other request unsent."""
+"""Each request of a run, in its order: five pairs, the first request of each after ``WINDOW``.
+The case of the live tests comes first and its pace second, so that a run which stops early has
+kept what the refusal is mended by."""
 
-LIMIT = 12
+LIMIT = 10
 """The most requests a run sends, each once: ``REQUESTS``."""
 
-KEYED = 9
-"""The requests that send the key: those of the Comtrade product, ``data/v1``."""
+KEYED = 0
+"""The requests that send the key: none, since both previews are of the Public product."""
 
-KEYLESS = 3
+KEYLESS = 10
 """The requests without the key: those of the Public product, ``public/v1``."""
 
 PACE = 3.0
-"""The seconds the run waits after an answer before its next request, more than the 2.0 s
-apart at which none of ten calls drew an HTTP 429 (``docs/upstream/OBSERVED.md``, "Calls
-spaced 1.0 s apart draw HTTP 429")."""
+"""The seconds from the end of an answer to a request that waits for ``"pace"``, more than the
+2.0 s apart at which none of ten calls drew an HTTP 429 (``docs/upstream/OBSERVED.md``, "Calls
+spaced 1.0 s apart draw HTTP 429"). The recordings of both previews for 2023 were made at it, one
+after the other."""
+
+WINDOW = 90.0
+"""The seconds from the end of an answer to the first request of a pair, so that no pair is
+refused for what the one before it spent.
+
+Nothing says how long the gateway counts one preview against the other, so this is an assumption.
+The largest count that its headers name, on the answers to the key, is 60 calls,
+``x-ratelimit-operation-limit``, a minute's at the 1 call per second that the Help Center gives, and
+its one-second window refused calls 1.5 s apart (``docs/upstream/OBSERVED.md``, "Calls spaced
+1.0 s apart draw HTTP 429"). So the run waits a minute and half as much again."""
+
+
+NAP = 0.125
+"""The most seconds of one ``time.sleep``, whose clock can run slow: a long one would overrun."""
+
+
+def now() -> float:
+    """The seconds by the machine's raw clock, which nothing sets or adjusts.
+
+    ``time.monotonic``, which the client's gap and ``time.sleep`` keep, is never set back, but its
+    rate is adjusted while the machine corrects its date: it was seen to run 8% slow, 120 s to the
+    raw clock's 131 s. Linux and macOS have the raw clock.
+    """
+    return time.clock_gettime(time.CLOCK_MONOTONIC_RAW)
+
+
+def wait_of(request: Request) -> float:
+    """The wait that ``request.after`` names, in seconds from the end of the answer before it.
+
+    It is the wait asked for, by the client's clock for ``"gap"``, and no measured time.
+    """
+    waits: dict[After, float] = {
+        "gap": _client.answer_gap.seconds, "pace": PACE, "window": WINDOW,
+    }  # fmt: skip
+    return waits[request.after]
 
 
 class Stop(Exception):
@@ -281,7 +298,7 @@ def outcome_of(response: httpx.Response) -> Outcome:
 def ends_the_run(request: Request, response: httpx.Response) -> str | None:
     """Why no request follows this answer, or ``None``: the stops of the module's docstring."""
     status = response.status_code
-    if status == 429:
+    if status == 429 and request.keyed:
         return "HTTP 429, upstream's refusal of the pace"
     if status == 401 and request.keyed:
         return "HTTP 401, the key refused"
@@ -304,7 +321,7 @@ class Run:
         directory: Where each answer is written as it arrives.
         sent: The requests sent so far.
         keyed: The requests sent so far with the key.
-        answered: When the last answer came back, by ``time.monotonic``, or ``None``.
+        answered: When the last answer came back, by ``now``, or ``None``.
     """
 
     def __init__(self, directory: Path) -> None:
@@ -316,9 +333,9 @@ class Run:
     def send(self, request: Request) -> Outcome:
         """Send ``request`` once, keep its answer as its fixture, and read it.
 
-        The limit is checked before the request, which waits ``PACE`` after the answer before
-        it, and the answer is kept before it is read, so that one the run stops at stays on
-        disk.
+        The limit is checked before the request, which waits as its ``after`` says from the
+        answer before it: ``PACE`` and ``WINDOW`` here, the client's gap in the client. The
+        answer is kept before it is read, so that one the run stops at stays on disk.
 
         Raises:
             Stop: The limit is reached, or the answer ends the run.
@@ -330,17 +347,20 @@ class Run:
         if self.sent >= LIMIT:
             raise Stop(f"the limit of {LIMIT} requests, {self.sent} sent")
         keyless: dict[str, Any] = {} if request.keyed else {"auth": None}
-        if self.answered is not None:
-            time.sleep(max(0.0, self.answered + PACE - time.monotonic()))
+        wait, before = wait_of(request), self.answered
+        if before is not None and request.after != "gap":
+            while (left := before + wait - now()) > 0:
+                time.sleep(min(left, NAP))
         self.sent += 1
         self.keyed += request.keyed
         try:
             response = send_once(client, request.path, params=request.params, **keyless)
         finally:
-            self.answered = time.monotonic()
+            self.answered = now()
         target = fixture_path(self.directory, request.wrapper, request.case)
         kept = write_fixture(fixture_from_response(response), target)
         outcome = outcome_of(response)
+        since = None if before is None else self.answered - before
         row = (
             self.sent,
             f"#{request.issue}",
@@ -352,15 +372,18 @@ class Run:
             "-" if outcome.count is None else outcome.count,
             "-" if outcome.rows is None else outcome.rows,
             kept.recorded_at,
+            "-" if since is None else wait,
+            "-" if since is None else f"{since:.3f}",
         )
         with (self.directory / "manifest.tsv").open("a", encoding="utf-8") as manifest:
             manifest.write("\t".join(str(value) for value in row) + "\n")
         counted = "" if outcome.count is None else f", count {outcome.count}"
         rows = "" if outcome.rows is None else f", {outcome.rows} rows"
+        apart = "" if since is None else f", {since:.3f} s after the answer before it"
         detail = f": {outcome.detail}" if outcome.detail and outcome.status != 200 else ""
         say(
             f"{self.sent}/{LIMIT} #{request.issue} {request.wrapper}/{request.case}: "
-            f"HTTP {outcome.status}{counted}{rows}, {len(response.content):,} bytes{detail}"
+            f"HTTP {outcome.status}{counted}{rows}, {len(response.content):,} bytes{apart}{detail}"
         )
         reason = ends_the_run(request, response)
         if reason is not None:
