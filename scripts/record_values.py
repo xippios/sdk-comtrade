@@ -43,9 +43,11 @@ package keeps is copied to ``tests/fixtures/`` as it stands, with its line in ``
 - its number, the issue it answers, the fixture and whether the key was sent;
 - the status, the content type, the bytes, upstream's ``count`` and the rows of ``data``;
 - the time it was recorded, by the machine's date;
-- the seconds its request waited after the end of the answer before it, by its ``after``;
-- the seconds from the end of the answer before it to the end of its own, by ``now``. The time
-  between two answers is read here and not from the times they were recorded at, since a
+- the wait that its request's ``after`` names, in seconds: ``PACE``, ``WINDOW`` or the client's
+  gap. It is the wait asked for and no measured time: the client counts its gap by
+  ``time.monotonic``, so where that clock runs slow the request left later than this says;
+- the seconds from the end of the answer before it to the end of its own, by ``now``: the one
+  measured time between two answers. The times they were recorded at give none, since a
   correction of the machine's date can fall between two of those.
 
 An answer is kept whole up to core's bound of 32 MiB, and its line gives its bytes: one whose file
@@ -223,7 +225,10 @@ def now() -> float:
 
 
 def wait_of(request: Request) -> float:
-    """The seconds that ``request`` waits after the end of the answer before it."""
+    """The wait that ``request.after`` names, in seconds from the end of the answer before it.
+
+    It is the wait asked for, by the client's clock for ``"gap"``, and no measured time.
+    """
     waits: dict[After, float] = {
         "gap": _client.answer_gap.seconds, "pace": PACE, "window": WINDOW,
     }  # fmt: skip
