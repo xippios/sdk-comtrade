@@ -184,6 +184,8 @@ class TradeDataRecord(UpstreamModel):
 class TradeDataResponse(UpstreamModel):
     """The envelope of ``data/v1/get``, ``components.schemas.TradeDataResponse``.
 
+    The spec gives ``data/v1/getTradeMatrix`` and ``public/v1/preview`` the same schema.
+
     Attributes:
         elapsed_time: Server processing time as upstream words it, e.g. ``"0.93 secs"``.
         count: Number of rows in ``data``. Above the per-call record limit upstream cuts

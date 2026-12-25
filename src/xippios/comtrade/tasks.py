@@ -73,6 +73,7 @@ from xippios.comtrade.api.get_metadata import ENDPOINT as GET_METADATA
 from xippios.comtrade.api.get_suv import ENDPOINT as GET_SUV
 from xippios.comtrade.api.get_tariffline import ENDPOINT as GET_TARIFFLINE
 from xippios.comtrade.api.get_trade_balance import ENDPOINT as GET_TRADE_BALANCE
+from xippios.comtrade.api.get_trade_matrix import ENDPOINT as GET_TRADE_MATRIX
 from xippios.comtrade.api.get_world_share import ENDPOINT as GET_WORLD_SHARE
 from xippios.comtrade.api.preview import ENDPOINT as PREVIEW
 from xippios.comtrade.api.preview_tariffline import ENDPOINT as PREVIEW_TARIFFLINE
@@ -124,6 +125,7 @@ from xippios.comtrade.params import (
     validate_suv,
     validate_tariffline,
     validate_trade_balance,
+    validate_trade_matrix,
     validate_world_share,
 )
 
@@ -144,6 +146,7 @@ __all__ = [
     "get_tariffline_data",
     "get_tariffline_data_preview",
     "get_trade_balance",
+    "get_trade_matrix",
     "get_world_share",
     "list_classifications",
     "list_codes",
@@ -539,10 +542,12 @@ async def get_data_async(
             ``"SS"``, ``"S1"`` to ``"S4"``, BEC ``"B4"``, ``"B5"``, for services EBOPS
             ``"EB"``, ``"EB02"``, ``"EB10"``, ``"EB10S"``; also ``"BE"`` and ``"TM"``, which
             the spec lists and upstream accepts. ``"BE"`` and ``"EB10S"`` are unproven: no
-            recorded count found a row in them. An HS edition, ``"H0"`` to ``"H6"``, is
-            refused before the call, since upstream answered each with HTTP 500 where a
-            reporter used it: ask for ``"HS"``, whose rows carry the edition the reporter
-            used, e.g. ``classification_code`` ``"H6"`` for Switzerland 2023.
+            recorded count found a row in them. ``"TM"``, the trade matrix, holds the rows of
+            ``get_trade_matrix``, each field alike in the one query recorded on both
+            operations, Switzerland's 2023 exports to the World. An HS edition, ``"H0"`` to
+            ``"H6"``, is refused before the call, since upstream answered each with HTTP 500
+            where a reporter used it: ask for ``"HS"``, whose rows carry the edition the
+            reporter used, e.g. ``classification_code`` ``"H6"`` for Switzerland 2023.
         reporter_code: Reporting areas as UN Comtrade's numeric codes, one or a list, e.g.
             ``"757"`` Switzerland, ``842`` USA, ``"276"`` Germany, ``"156"`` China,
             ``[757, 842]``, as ``list_reporters`` lists them. Some differ from ISO numeric
@@ -726,14 +731,21 @@ async def get_data_availability_async(
     return Result(data=answer.payload.data, meta=meta)
 
 
-def _may_hold_more(rows: int, max_records: int | None) -> str | None:
+def _may_hold_more(
+    rows: int,
+    max_records: int | None,
+    *,
+    uncounted: str = "no count of UN Comtrade's tells how many",
+) -> str | None:
     """The note of an answer whose rows reach the most the call asked for: more may match.
 
-    ``get_tariffline_data`` and ``get_suv`` carry it. No count of UN Comtrade's tells the rows
-    of a query of tariff lines: ``countOnly`` counted 10 records for a query that answered 47
-    rows (``docs/upstream/OBSERVED.md``, "The free key reaches the tariff lines"), and the
-    spec of ``getSUV`` lists no count. So an answer of ``max_records`` rows may hold less than the
-    query, and so may one of ``RECORD_LIMIT``, the most UN Comtrade serves in one call, past
+    ``get_tariffline_data``, ``get_suv`` and ``get_trade_matrix`` carry it. No count of UN
+    Comtrade's tells the rows of a query of tariff lines: ``countOnly`` counted 10 records for a
+    query that answered 47 rows (``docs/upstream/OBSERVED.md``, "The free key reaches the tariff
+    lines"), and the spec of ``getSUV`` lists no count. That of ``getTradeMatrix`` lists none
+    either, but ``count_data`` counts the rows of ``data/v1/get`` in ``TM``, so its note says
+    ``uncounted`` of the operation alone. So an answer of ``max_records`` rows may hold less than
+    the query, and so may one of ``RECORD_LIMIT``, the most UN Comtrade serves in one call, past
     which it cut the answers of ``data/v1/get`` without a word ("Over 100,000 records the
     answer is cut without a word"; https://github.com/xippios/sdk-comtrade/issues/24). The
     note is that fact alone, one sentence, and says no more of what to do (conventions §4).
@@ -749,7 +761,7 @@ def _may_hold_more(rows: int, max_records: int | None) -> str | None:
         return None
     return (
         f"UN Comtrade returned {rows:,} records, the most it serves in one call: the query may "
-        "hold more, cut without a word, and no count of UN Comtrade's tells how many."
+        f"hold more, cut without a word, and {uncounted}."
     )
 
 
@@ -957,6 +969,92 @@ async def get_suv_async(
     meta = ResultMeta(
         source=SOURCE,
         endpoint=GET_SUV,
+        request=request,
+        retrieved_at=answer.retrieved_at,
+        notes=[more] if more else [],
+    )
+    return Result(data=rows, meta=meta)
+
+
+@names_codes(
+    freq_code=FREQ_CODES,
+    reporter_code=REPORTERS,
+    partner_code=PARTNERS,
+    flow_code=FLOW_CODES,
+)
+async def get_trade_matrix_async(
+    type_code: str,
+    freq_code: str,
+    cl_code: str,
+    *,
+    reporter_code: Codes | None = None,
+    period: Codes | None = None,
+    partner_code: Codes | None = None,
+    cmd_code: TextCodes | None = None,
+    flow_code: TextCodes | None = None,
+    aggregate_by: TextCodes | None = None,
+    include_desc: bool | None = None,
+) -> Result[list[TradeDataRecord]]:
+    """Fetch UN Comtrade's trade matrix, a year's trade in the classification ``"TM"``.
+
+    Upstream's ``getTradeMatrix``: rows by reporter, year, partner, product code and flow, as
+    recorded with ``primary_value`` alone, no quantity, weight, CIF or FOB value.
+    ``get_data`` with ``cl_code`` ``"TM"`` reads the same rows, each field alike in the one
+    query recorded on both operations, Switzerland's 2023 exports to the World, and sends two
+    keyed requests, a count and the data. This sends one keyed request, at most 4 attempts:
+    ``meta.total`` stays ``None``, and an answer of 100,000 rows carries a note that the query
+    may hold more; ``count_data`` counts one first. Another frequency, classification or flow
+    than listed below is refused before the call. An unknown area code raises ``UnknownCode``,
+    another mistake ``InvalidRequestError``.
+
+    Args:
+        type_code: ``"C"`` goods or ``"S"`` services; goods alone are recorded here.
+        freq_code: ``"A"`` annual, the one that upstream lists; no answer to ``"M"`` is
+            recorded here.
+        cl_code: ``"TM"``, the trade matrix, the one that upstream lists. Upstream answered
+            ``"HS"`` here too, with the rows that ``get_data`` answers in ``"HS"``: ask it for
+            another classification.
+        reporter_code: Reporting areas as UN Comtrade's numeric codes, one or a list, as
+            ``list_reporters`` lists them: ``"757"`` Switzerland, ``842`` USA, ``[757, 842]``.
+            Omit for every reporter.
+        period: Years, one or a list of at most 12, one call's: ``"2023"``,
+            ``["2022", "2023"]``. A month such as ``"202306"`` is refused before the call,
+            since upstream words ``period`` as a year here; no answer to a month or to a 13th
+            year is recorded.
+        partner_code: Partner areas, one or a list, as ``list_partners`` lists them: ``"0"``
+            World (the total over all partners), ``"276"`` Germany. Omit for every partner.
+        cmd_code: Product codes of SITC Rev. 3, the ``"S3"`` that upstream names here, one or a
+            list, as ``list_commodities("S3")`` lists them: ``"TOTAL"`` for all goods, ``"0"``
+            to ``"9"`` the one-digit codes, whose recorded values add up to ``"TOTAL"``.
+            Checked by shape alone, since upstream serves no classification file for ``"TM"``;
+            no answer to a longer code, a wildcard or ``"AG1"`` is recorded here.
+        flow_code: ``"X"`` exports or ``"M"`` imports, the two that upstream lists here, one
+            or a list, in either case. Omit for both. No answer to another flow is recorded.
+        aggregate_by: Upstream parameters to aggregate the results over, one or a list
+            from ``cmdCode``, ``period``, ``partnerCode``, ``partner2Code``,
+            ``reporterCode``, ``customsCode``, ``motCode``, as in ``get_data``; no answer to
+            one is recorded here.
+        include_desc: Upstream's ``includeDesc``, "Include descriptions of data variables",
+            sent on as given; without it the ``*_iso`` and ``*_desc`` fields are ``None``.
+    """
+    request = validate_trade_matrix(
+        type_code,
+        freq_code,
+        cl_code,
+        reporter_code=reporter_code,
+        period=period,
+        partner_code=partner_code,
+        cmd_code=cmd_code,
+        flow_code=flow_code,
+        aggregate_by=aggregate_by,
+        include_desc=include_desc,
+    )
+    answer = await api.get_trade_matrix(**joined(request))
+    rows = answer.payload.data
+    more = _may_hold_more(len(rows), None, uncounted=f"its {GET_TRADE_MATRIX} documents no count")
+    meta = ResultMeta(
+        source=SOURCE,
+        endpoint=GET_TRADE_MATRIX,
         request=request,
         retrieved_at=answer.retrieved_at,
         notes=[more] if more else [],
@@ -1765,6 +1863,7 @@ get_tariffline_availability_preview = sync(get_tariffline_availability_preview_a
 get_tariffline_data = sync(get_tariffline_data_async)
 get_tariffline_data_preview = sync(get_tariffline_data_preview_async)
 get_trade_balance = sync(get_trade_balance_async)
+get_trade_matrix = sync(get_trade_matrix_async)
 get_world_share = sync(get_world_share_async)
 list_classifications = sync(list_classifications_async)
 list_codes = sync(list_codes_async)

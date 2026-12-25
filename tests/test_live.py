@@ -357,3 +357,21 @@ async def test_get_suv_live() -> None:
     assert all(row.period == "2022" for row in result.data)
     assert all(isinstance(row.suv, Decimal) for row in result.data)
     assert result.meta.endpoint == "data/v1/getSUV"
+
+
+# The trade matrix with the key, one keyed request and none without it
+# (https://github.com/xippios/sdk-comtrade/issues/43).
+
+
+async def test_get_trade_matrix_live() -> None:
+    """Keyed: Switzerland's 2023 exports to the World by one-digit code, the recorded query."""
+    codes = ["TOTAL", *(str(digit) for digit in range(10))]
+    result = await tasks.get_trade_matrix_async(
+        "C", "A", "TM", reporter_code="757", period="2023", partner_code="0",
+        cmd_code=codes, flow_code="X",
+    )  # fmt: skip
+    assert len(result.data) == len(codes)
+    assert {row.cmd_code for row in result.data} == set(codes)
+    assert {row.classification_code for row in result.data} == {"TM"}
+    assert all(isinstance(row.primary_value, Decimal) for row in result.data)
+    assert result.meta.endpoint == "data/v1/getTradeMatrix"

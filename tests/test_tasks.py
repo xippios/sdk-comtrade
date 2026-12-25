@@ -178,14 +178,15 @@ SERVED = [
     "get_data_availability", "get_data_availability_preview", "get_data_preview",
     "get_live_update", "get_metadata", "get_metadata_preview", "get_suv",
     "get_tariffline_availability", "get_tariffline_availability_preview", "get_tariffline_data",
-    "get_tariffline_data_preview", "get_trade_balance", "get_world_share",
+    "get_tariffline_data_preview", "get_trade_balance", "get_trade_matrix", "get_world_share",
     "list_classifications", "list_codes", "list_commodities", "list_partners", "list_reporters",
     "list_trade_data_items",
 ]  # fmt: skip
 """The tasks: UN Comtrade's operations that the package wraps, and the lists it packages; the
 five keyless ``_preview`` tasks, ``list_trade_data_items`` and the two keyed tasks of tariff
 lines joined in 0.5.0 (https://github.com/xippios/sdk-comtrade/issues/23, #25, #27, #24), and
-``get_suv`` in 0.6.0 (https://github.com/xippios/sdk-comtrade/issues/43)."""
+``get_suv`` and ``get_trade_matrix`` in 0.6.0
+(https://github.com/xippios/sdk-comtrade/issues/43)."""
 
 LEFT = [
     "get_bilateral_flows", "get_commodity_series", "get_mirror_flows", "get_top_partners",
@@ -3991,7 +3992,7 @@ def test_public_routes_end_to_end(replay_fixture: ReplayFixture) -> None:
 
 
 NOT_WRAPPED_YET: dict[int, tuple[str, ...]] = {
-    43: ("data/v1/getTradeMatrix", "data/v1/getMBS", "public/v1/getMBS"),
+    43: ("data/v1/getMBS", "public/v1/getMBS"),
     44: (
         "bulk/v1/get",
         "bulk/v1/file",
@@ -4023,7 +4024,7 @@ def _spec_operations() -> list[str]:
 
 def test_the_readme_scope_names_every_operation_once() -> None:
     """The README's ``## Scope`` names each of the 29 operations of UN Comtrade's five API
-    products once, by its path: the sixteen that the package wraps, the five keyless ones of
+    products once, by its path: the seventeen that the package wraps, the five keyless ones of
     the Public product and the two of tariff lines among them, and each that it does not
     wrap yet in a bullet with its public issue. Each documented choice of a wrapped operation
     that a caller cannot make stands in a bullet of its own with its public issue,
@@ -4052,15 +4053,16 @@ def test_the_readme_scope_names_every_operation_once() -> None:
             "get_tariffline",
             "get_da_tariffline",
             "get_suv",
+            "get_trade_matrix",
         )
     } | {api.public.GET_METADATA, api.public.GET_DA, api.public.GET_DA_TARIFFLINE}
     not_wrapped = {operation for names in NOT_WRAPPED_YET.values() for operation in names}
     assert len(operations) == len(set(operations)) == 29
     assert set(operations) == wrapped | not_wrapped
-    assert len(wrapped) == 16
+    assert len(wrapped) == 17
     words = " ".join(scope.split())
-    assert "the package wraps sixteen of the 29 operations" in words
-    assert "The thirteen operations that no task wraps yet" in words
+    assert "the package wraps seventeen of the 29 operations" in words
+    assert "The twelve operations that no task wraps yet" in words
     assert not wrapped & not_wrapped
     spans = re.findall(r"`([^`\n]+)`", scope)
     for operation in operations:
@@ -5402,8 +5404,8 @@ KEYLESS_TASKS = {
 def test_the_keyless_tasks_check_their_arguments_before_the_call(
     task: str, arguments: dict[str, Any], fragment: str, respx_mock: respx.MockRouter
 ) -> None:
-    """A code that its packaged list lacks, and a month with ``freq_code`` ``"A"``, which every
-    operation recorded answered with no row, are refused before the call."""
+    """A code that its packaged list lacks, and a month with ``freq_code`` ``"A"``, which the
+    six operations asked for one answered with no row, are refused before the call."""
     with pytest.raises(InvalidRequestError) as info:
         getattr(tasks, task)(**{**KEYLESS_TASKS[task], **arguments})
     assert str(info.value).startswith(fragment)
