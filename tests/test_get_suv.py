@@ -69,8 +69,9 @@ def hs_file(respx_mock: respx.MockRouter, fixtures_dir: Path) -> respx.Route:
     """The classification file ``HS.json``, which holds the two product codes asked for.
 
     NOT RECORDED: the recorded ``reference/b4.json`` with the codes of two of its rows changed
-    in memory to ``010121`` and ``090111``, served at the path of ``HS.json``; a test asserts
-    which codes the task sends on, never what the file holds (conventions §10, kind 4).
+    in memory to ``010121`` and ``090111`` (conventions §10, kind 4), served at the path of
+    ``HS.json``, another request than its recording's; a test asserts which codes the task sends
+    on, never what the file holds (kind 3).
     """
     body = json.loads(load_fixture(fixtures_dir / "reference" / "b4.json").response.body or "")
     for row, code in zip(body["results"][1:3], HORSES_AND_COFFEE_2022["cmd_code"], strict=True):

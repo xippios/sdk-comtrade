@@ -2084,7 +2084,9 @@ async def test_a_pace_refusal_without_retry_after_holds_calls_back_seconds_not_a
     it, ``QuotaPolicy`` would hold calls back for ``window``, a day, unless ``spent`` names
     the time. NOT RECORDED: ``PACE_REFUSED``, the recorded 429 (``count_rate_limited.json``)
     changed in memory, its ``Retry-After`` removed and 7 seconds for its 1 (conventions §10,
-    kind 4).
+    kind 4), served at the recording's path for a query of fewer parameters; the gateway
+    refuses the pace alike whatever the query, as ``count_cl_code_h1_ch_2000_rate_limited.json``
+    shows for another one (kind 3).
     """
     respx_mock.get(f"{BASE_URL}/data/v1/get/C/A/H1").mock(
         return_value=httpx.Response(429, json=PACE_REFUSED)

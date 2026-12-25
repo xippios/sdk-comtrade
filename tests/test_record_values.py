@@ -537,7 +537,8 @@ def quota_spent() -> httpx.Response:
 
 def server_error() -> httpx.Response:
     """NOT RECORDED: the recorded answer of Switzerland's 2023 world share served at HTTP 503,
-    a form upstream was not seen to send for it (conventions §10, kind 4)."""
+    a form upstream was not seen to send for it (conventions §10, kind 4), at another request
+    than its recording's, as ``Upstream`` serves it (kind 3)."""
     return httpx.Response(503, headers=ANSWER.headers, content=ANSWER.content)
 
 

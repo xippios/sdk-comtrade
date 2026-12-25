@@ -217,7 +217,8 @@ def test_a_text_that_is_no_date_as_upstream_prints_it_fails_the_read(
 def test_the_model_holds_the_fields_of_the_documents_schema(fixtures_dir: Path, name: str) -> None:
     """``MbsRecord`` mirrors ``components.schemas.MbsRecord`` of both documents, whose 26 fields
     every recorded row holds, so each is required, and may be null where the schema has it so.
-    A row with a field set to ``None`` is an input of the test."""
+    A row with a field set to ``None`` is an input of the test, not an answer from UN Comtrade.
+    """
     fields = document(name)["components"]["schemas"]["MbsRecord"]["properties"]
     assert len(fields) == 26
     held = {
