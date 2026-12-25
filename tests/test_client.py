@@ -5,10 +5,10 @@ end of the last answer, and ``RETRY`` a retry
 (https://github.com/xippios/sdk-comtrade/issues/115). Time is a ``Clock`` shaped by hand here,
 which a wait and a slow answer move on, so no test sleeps. The answers are recordings served at
 the requests they were recorded for, and core's limiter and the quota policy's pause stay off,
-as in every offline test, so each wait that a test reads is the package's own. The test of a
-spent quota beside the gap is marked ``rate_limited``, which keeps that pause, and its
-``QUOTA_SPENT`` is shaped by hand. The other tests of the client stand in
-``tests/test_tasks.py``.
+as in every offline test, so each wait that a test reads is the package's own. The two tests of a
+spent quota beside the gap are marked ``rate_limited``, which keeps both, the limiter's wait on
+the same clock, and their ``QUOTA_SPENT`` is shaped by hand. The other tests of the client stand
+in ``tests/test_tasks.py``.
 """
 
 import asyncio
@@ -239,6 +239,31 @@ async def test_calls_that_wait_out_the_gap_are_not_sent_once_the_quota_is_spent(
     keyless = AsyncClient(config, auth=auth, sleep=clock.sleep)
     await keyless.get_answer("/public/v1/getComtradeReleases", auth=None)
     assert clock.now == refused_at, "no refused call took a turn"
+
+
+@pytest.mark.rate_limited
+@pytest.mark.anyio
+async def test_a_call_into_a_spent_quota_waits_no_gap_and_takes_no_turn(
+    replay_fixture: ReplayFixture, clock: Clock
+) -> None:
+    """The policy is asked before the gap: a call made right after the quota's 403 is refused
+    without a wait, and one made later leaves the turn to the next call without the key.
+
+    Marked ``rate_limited``, since the plugin turns the policy's pause off otherwise.
+    NOT RECORDED: ``QUOTA_SPENT``, the 403 the spec documents for a spent quota, composed in the
+    recorded gateway shape (conventions §10, kind 2).
+    """
+    paced = AsyncClient(config, auth=auth, sleep=clock.sleep)
+    _client._observe(httpx.Response(403, json=QUOTA_SPENT))
+    with pytest.raises(RateLimitError, match="nothing was sent for GET"):
+        await paced.get_answer("/data/v1/getLiveUpdate")
+    assert clock.now == 100.0, "refused within the gap, without a wait"
+    clock.now += GAP
+    with pytest.raises(RateLimitError, match="nothing was sent for GET"):
+        await paced.get_answer("/data/v1/getLiveUpdate")
+    replay_fixture("get_comtrade_releases", "calendar")
+    await paced.get_answer("/public/v1/getComtradeReleases", auth=None)
+    assert clock.now == 100.0 + GAP, "the refused call took no turn"
 
 
 @pytest.mark.anyio
