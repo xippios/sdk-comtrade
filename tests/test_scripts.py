@@ -2,10 +2,14 @@
 
 ``scripts/refresh_reference.py`` is a declaration of core's frame (sdk-core ADR-0062), whose
 command line, fetch, write and count are core's and tested there; what stays here is what
-the script declares.
+the script declares and checks. The rows of a reference file reach it through a replaced
+wrapper: a few shaped by hand, those of the snapshot under ``docs/upstream/reference/`` or
+the packaged records, some with a value changed.
 """
 
 import importlib.util
+import json
+from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,15 +19,25 @@ from typing import Any
 import httpx
 import pytest
 import respx
-from xippios.core import Answer, PackagedList, RetryPolicy, TransportError, ValidationError
+from pydantic import ConfigDict
+from xippios.core import (
+    Answer,
+    PackagedList,
+    RetryPolicy,
+    TransportError,
+    UpstreamModel,
+    ValidationError,
+)
 
-from xippios.comtrade import api
+from xippios.comtrade import api, tasks
 from xippios.comtrade._client import client
+from xippios.comtrade.models import PartnerArea, ReferenceCode, Reporter
 from xippios.comtrade.params import PACKAGE, PACKAGED_LISTS, PACKAGED_TABLES
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
 REFERENCE = ROOT / "src/xippios/comtrade/reference"
+SNAPSHOT = ROOT / "docs/upstream/reference"
 KEY_HEADER = "Ocp-Apim-Subscription-Key"
 
 
@@ -101,12 +115,12 @@ def test_refresh_reference_reads_type_code_without_words() -> None:
     assert read.endpoint == "files/v1/app/apim/comtrade.json"
 
 
-FREQUENCY_FETCHED = datetime(2026, 11, 27, 9, 0, 0, tzinfo=UTC)
+HANDED_AT = datetime(2026, 11, 27, 9, 0, 0, tzinfo=UTC)
 """The ``retrieved_at`` of the replaced wrapper's answer below."""
 
 
-def _hand_frequency(monkeypatch: pytest.MonkeyPatch, rows: list[dict[str, Any]]) -> list[str]:
-    """Replace ``api.reference_rows`` so that it hands ``rows`` on as ``Frequency.json``'s.
+def _hand_rows(monkeypatch: pytest.MonkeyPatch, rows: list[dict[str, Any]]) -> list[str]:
+    """Replace ``api.reference_rows`` so that it hands ``rows`` on as the file's asked for.
 
     No route serves the rows and no ``classify`` reads them: they reach the script through
     the replaced wrapper, so nothing is sent. The rows are an input of the test, not an
@@ -116,7 +130,7 @@ def _hand_frequency(monkeypatch: pytest.MonkeyPatch, rows: list[dict[str, Any]])
 
     async def reference_rows(name: str) -> Answer[list[dict[str, Any]]]:
         asked.append(name)
-        return Answer(rows, FREQUENCY_FETCHED)
+        return Answer(rows, HANDED_AT)
 
     monkeypatch.setattr(api, "reference_rows", reference_rows)
     return asked
@@ -132,14 +146,12 @@ def test_refresh_reference_reads_the_words_of_freq_code_from_frequency_json(
     ("Trade frequency: A for annual and M for monthly"), by the maintainer's decision of
     2026-11-26 (https://github.com/xippios/sdk-comtrade/issues/68).
     """
-    asked = _hand_frequency(
-        monkeypatch, [{"id": "A", "text": "Annual"}, {"id": "M", "text": "Monthly"}]
-    )
+    asked = _hand_rows(monkeypatch, [{"id": "A", "text": "Annual"}, {"id": "M", "text": "Monthly"}])
     read = reference.from_file("freqCode")
     assert asked == ["Frequency.json"]
     assert read.param == "freqCode"
     assert read.endpoint == "files/v1/app/reference/Frequency.json"
-    assert read.fetched == FREQUENCY_FETCHED
+    assert read.fetched == HANDED_AT
     assert read.records == [
         {"freqCode": "A", "text": "Annual"},
         {"freqCode": "M", "text": "Monthly"},
@@ -163,7 +175,7 @@ def test_refresh_reference_leaves_out_a_frequency_that_the_spec_does_not_list(
     and its ``note`` names each row left out with its text, by the maintainer's decision of
     2026-11-27 (https://github.com/xippios/sdk-comtrade/issues/68).
     """
-    _hand_frequency(
+    _hand_rows(
         monkeypatch,
         [
             {"id": "A", "text": "Annual"},
@@ -180,6 +192,45 @@ def test_refresh_reference_leaves_out_a_frequency_that_the_spec_does_not_list(
         f"{FREQUENCY_NOTE}. Q (Quarterly) left out: a row of Frequency.json that the enum "
         "does not list."
     )
+
+
+def test_the_note_of_a_list_in_both_tables_holds_the_sentences_of_both(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A list that ``WITHIN_ENUM`` cuts and ``SUPPLEMENTS`` reconciles says both in its ``note``.
+
+    No packaged list stands in both tables, so the test declares ``freqCode`` in the second
+    too, with a recorded count of annual rows as the evidence of ``A``. The sentence on the
+    row left out keeps the form that ``tasks.LEFT_OUT`` reads, and the exception's follows it
+    (https://github.com/xippios/sdk-comtrade/issues/82).
+    """
+    origin = "docs/upstream/apidocs/comtrade.json, operation get, parameter freqCode, enum"
+    monkeypatch.setitem(
+        reference.SUPPLEMENTS,
+        "freqCode",
+        (origin, lambda spec: reference._enum(spec, "freqCode"), False),
+    )
+    monkeypatch.setitem(reference.EVIDENCE, "freqCode", {"A": ("count_ch_exports_2023.json",)})
+    _hand_rows(
+        monkeypatch,
+        [
+            {"id": "A", "text": "Annual"},
+            {"id": "Q", "text": "Quarterly"},
+            {"id": "M", "text": "Monthly"},
+        ],
+    )
+    read = reference.from_file("freqCode")
+    assert read.records == [
+        {"freqCode": "A", "text": "Annual"},
+        {"freqCode": "M", "text": "Monthly"},
+    ]
+    left_out = "Q (Quarterly) left out: a row of Frequency.json that the enum does not list."
+    kept = (
+        "A kept: in the reference file; upstream answered it with rows "
+        "(tests/fixtures/get/count_ch_exports_2023.json, HTTP 200, count 32)."
+    )
+    assert read.note == f"{FREQUENCY_NOTE}, reconciled with {origin}. {left_out} {kept}"
+    assert tasks.LEFT_OUT.findall(read.note) == [left_out]
 
 
 def _live_declaration() -> ModuleType:
@@ -205,7 +256,7 @@ def test_the_nightly_run_compares_freq_code_as_a_refresh_writes_it(
     assert "freqCode" not in live.NO_LIVE_LIST
     codes, fetch = live.LIVE_LISTS["freqCode"]
     assert (codes.list_name, codes.code) == ("freqCode", "freqCode")
-    asked = _hand_frequency(
+    asked = _hand_rows(
         monkeypatch,
         [
             {"id": "A", "text": "Annual"},
@@ -219,6 +270,16 @@ def test_the_nightly_run_compares_freq_code_as_a_refresh_writes_it(
 
 def _packaged_files() -> dict[str, bytes]:
     return {path.name: path.read_bytes() for path in sorted(REFERENCE.iterdir())}
+
+
+@pytest.fixture
+def packaged_files() -> Iterator[dict[str, bytes]]:
+    """The files under ``reference/`` by name, put back after a run that wrote one."""
+    before = _packaged_files()
+    yield before
+    for name, content in before.items():
+        if (REFERENCE / name).read_bytes() != content:
+            (REFERENCE / name).write_bytes(content)
 
 
 @pytest.mark.parametrize(
@@ -242,6 +303,7 @@ def _packaged_files() -> dict[str, bytes]:
 def test_refresh_reference_stops_before_it_writes_where_frequency_json_differs(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    packaged_files: dict[str, bytes],
     rows: list[dict[str, Any]],
     error: type[BaseException],
     message: str,
@@ -253,12 +315,138 @@ def test_refresh_reference_stops_before_it_writes_where_frequency_json_differs(
     writes one, so every packaged file and the provenance table keep their bytes, and the
     reading follows the fetched rows before the script runs again.
     """
-    _hand_frequency(monkeypatch, rows)
-    before = _packaged_files()
+    _hand_rows(monkeypatch, rows)
     with pytest.raises(error, match=message):
         reference.main(["--only", "freqCode"])
-    assert _packaged_files() == before
+    assert _packaged_files() == packaged_files
     assert "requests sent: 0" in capsys.readouterr().out, "the replaced wrapper sent none"
+
+
+def _served(name: str) -> list[dict[str, Any]]:
+    """Rows of the table ``name`` as UN Comtrade serves them, as far as the repository holds them.
+
+    ``TradeDataItems.json`` and ``ListofReferences.json`` are read from the snapshot under
+    ``docs/upstream/reference/``, byte for byte as served. The snapshot holds no other table,
+    so the rows of the three area tables are the packaged records, which a build wrote.
+    """
+    snapshot = SNAPSHOT / f"{name}.json"
+    if snapshot.exists():
+        return list(json.loads(snapshot.read_text(encoding="utf-8"))["results"])
+    return [dict(record) for record in PackagedList.load(PACKAGE, name).records]
+
+
+@pytest.mark.parametrize("name", [*PACKAGED_TABLES])
+def test_a_table_is_written_with_the_values_served(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """Every value of every row is written as served, the padded texts and the dates among them.
+
+    One table's values change their form by design: ``TradeDataItems.json`` serves its four
+    flags as text, ``"True"`` and ``"False"``, and the packaged table holds the booleans that
+    ``TradeDataItem`` reads.
+    """
+    rows = _served(name)
+    _hand_rows(monkeypatch, rows)
+    flags = {"True": True, "False": False}
+    written = reference.table(name).records
+    assert written == [{key: flags.get(value, value) for key, value in row.items()} for row in rows]
+
+
+class _StrippedReporter(Reporter):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+
+class _StrippedPartnerArea(PartnerArea):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+
+class _StrippedReferenceCode(ReferenceCode):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+
+@pytest.mark.parametrize(
+    ("name", "model", "key"),
+    [
+        ("Reporters", _StrippedReporter, "reporterDesc"),
+        ("partnerAreas", _StrippedPartnerArea, "PartnerDesc"),
+    ],
+)
+def test_refresh_reference_stops_before_it_writes_where_a_row_model_changes_a_value(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    packaged_files: dict[str, bytes],
+    name: str,
+    model: type[UpstreamModel],
+    key: str,
+) -> None:
+    """A run stops before it writes a table whose row model gives a value back changed.
+
+    The model strips its texts. The rows are the packaged records without the spaces that UN
+    Comtrade pads some texts with, but for one space after a text of the last row. A test that
+    holds a packaged record against its model passes on the file such a run would write, both
+    changed alike (https://github.com/xippios/sdk-comtrade/issues/41).
+    """
+    rows = [
+        {field: value.strip() if isinstance(value, str) else value for field, value in row.items()}
+        for row in _served(name)
+    ]
+    rows[-1][key] += " "
+    monkeypatch.setitem(reference.PACKAGED_TABLES, name, model)
+    _hand_rows(monkeypatch, rows)
+    with pytest.raises(SystemExit) as stopped:
+        reference.main(["--only", name])
+    assert str(stopped.value) == (
+        f"{name}.json: {model.__name__} changes the value of ['{key}'] in row {len(rows)} of "
+        f"{len(rows)}"
+    )
+    assert _packaged_files() == packaged_files
+    assert "requests sent: 0" in capsys.readouterr().out, "the replaced wrapper sent none"
+
+
+@pytest.mark.parametrize(
+    ("name", "changed"),
+    [
+        ("Reporters", {"entryEffectiveDate": "1900-01-01T00:00:00.1234567"}),
+        ("partnerAreas", {"PartnerCode": "4"}),
+        ("partnerAreas", {"isGroup": 0}),
+        ("TradeDataItems", {"isInBulkFileFinal": "true"}),
+    ],
+    ids=["a-date-it-cuts", "a-code-as-text", "a-flag-as-a-number", "a-flag-spelt-otherwise"],
+)
+def test_a_table_stops_where_a_value_is_served_in_a_form_that_the_model_does_not_keep(
+    monkeypatch: pytest.MonkeyPatch, name: str, changed: dict[str, Any]
+) -> None:
+    """A value that the model reads and gives back otherwise stops the build.
+
+    The models stand as they are, and one value of the first row is replaced. The message
+    names the file, the row and the key and never the value, since the nightly run fetches
+    through the same build and its log is public (conventions §10).
+    """
+    [first, *others] = _served(name)
+    _hand_rows(monkeypatch, [{**first, **changed}, *others])
+    with pytest.raises(SystemExit) as stopped:
+        reference.table(name)
+    assert str(stopped.value) == (
+        f"{name}.json: {PACKAGED_TABLES[name].__name__} changes the value of {[*changed]} in "
+        f"row 1 of {len(others) + 1}"
+    )
+
+
+def test_a_code_list_stops_where_its_row_model_changes_a_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The rows that the code lists are read from are compared as a table's are.
+
+    ``QuantityUnits.json`` is handed on with its code as text, which ``QuantityUnit`` reads as
+    a number, and ``Frequency.json`` to a model that strips its texts.
+    """
+    _hand_rows(monkeypatch, [{"qtyCode": "8", "qtyAbbr": "kg", "qtyDescription": "Kilograms"}])
+    with pytest.raises(SystemExit, match=r"QuantityUnits\.json: .+ \['qtyCode'\] in row 1 of 1"):
+        reference.from_file("qtyUnitCode")
+    monkeypatch.setattr(reference, "ReferenceCode", _StrippedReferenceCode)
+    _hand_rows(monkeypatch, [{"id": "A", "text": "Annual"}, {"id": "M", "text": "Monthly "}])
+    with pytest.raises(SystemExit, match=r"Frequency\.json: .+ \['text'\] in row 2 of 2"):
+        reference.from_file("freqCode")
 
 
 def test_refresh_reference_sends_no_key(
