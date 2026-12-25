@@ -273,11 +273,12 @@ Probe: 2026-10-23, `data/v1/get`; sample `tests/fixtures/get/over_limit_max_reco
 
 `freqCode=A` with the month `202301` and `freqCode=M` with the year `2023` answer HTTP 200 with
 `count` 0 and no row for Switzerland's exports to the World, `TOTAL`, `breakdownMode=classic`,
-which `A` with the year `2023` answers with one row. Neither is refused. Every other operation
-that takes both answers the two pairs for Switzerland so too, where `A` with `2023` answers
-its rows: `getWorldShare`, `getDa`, `getMetadata`, `getTradeBalance` for its exports to the
-World and `getBilateralData` for its exports to the USA, whose answer adds the note
-"EXPERIMENTAL: We are sorry. The selected periods are outside of our coverage."
+which `A` with the year `2023` answers with one row. Neither is refused. Five more operations
+answer the two pairs for Switzerland so too, where `A` with `2023` answers its rows:
+`getWorldShare`, `getDa`, `getMetadata`, `getTradeBalance` for its exports to the World and
+`getBilateralData` for its exports to the USA, whose answer adds the note "EXPERIMENTAL: We are
+sorry. The selected periods are outside of our coverage." No other operation was asked either
+pair.
 
 Probe: 2026-10-23, 2026-10-28 and 2026-12-04, `data/v1/get`, `public/v1/getWorldShare`,
 `data/v1/getDa`, `data/v1/getMetadata`, `tools/v1/getTradeBalance` and

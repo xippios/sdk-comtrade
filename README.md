@@ -128,9 +128,13 @@ does `ALL`, every product code, which `count_data` and `get_data` take, and `BE`
 which have none, keep the check by shape. `count_data` and `get_data` refuse before the
 call every HS edition, `cl_code="H0"` to `"H6"`, which UN Comtrade answered with HTTP 500
 wherever a reporter used it, naming `"HS"`, whose rows carry each reporter's edition,
-`get_tariffline_data` refuses `"H6"`, which its operation answered so too, and every task that takes `freq_code` and `period` refuses a month with `freq_code="A"` or a
-year with `"M"`, which UN Comtrade answers with no row, though no recording shows `getSUV` or
-`getTradeMatrix` answering either. `get_world_share` refuses
+and `get_tariffline_data` refuses `"H6"`, which its operation answered so too. Every task that
+takes `freq_code` and `period` refuses a month with `freq_code="A"` or a year with `"M"`. Six
+operations answered both with no row, `data/v1/get`, `data/v1/getDa`, `data/v1/getMetadata`,
+`tools/v1/getTradeBalance`, `tools/v1/getBilateralData` and `public/v1/getWorldShare`. No
+recording shows what the others answer to either, the tariff lines, `getSUV`,
+`getTradeMatrix` and the five `_preview` tasks: their refusal follows those six, and on
+`getTradeMatrix` upstream's document, which lists years alone. `get_world_share` refuses
 `period="recent"`, which it answered with HTTP 500 on every try. Every answer names the codes it was called with and
 the reporter, partner, flow, customs, transport, supply, unit and frequency codes of its
 rows in `meta.names`, by the packaged lists, so an answer without rows names what the
@@ -266,8 +270,8 @@ request and gives `meta.total`. `get_trade_matrix` sends one, tried at most 4 ti
 `meta.total` `None` and notes an answer of 100,000 rows.
 
 It takes years with `freq_code="A"`, `cl_code="TM"` and the flows `"M"` and `"X"`, and refuses a
-month and another frequency, classification or flow before the call. Upstream's document alone
-backs these refusals: it words `period` as a year and lists no other value, and no recording
+month and another frequency, classification or flow before the call. Upstream's document
+backs these refusals, as it words `period` as a year and lists no other value. No recording
 shows what `getTradeMatrix` answers to a month, to `freq_code="M"` or to another flow. The one
 other classification asked, `"HS"`, it answered, with the rows that `get_data` reads in `"HS"`.
 A 13th year is refused too, as one call of `get_data` takes 12, though the document names no

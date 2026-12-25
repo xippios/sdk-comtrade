@@ -218,16 +218,20 @@ def _refused(first: str, rest: str = "") -> InvalidRequestError:
 
 
 UNANSWERED_FREQUENCIES: frozenset[tuple[str, str]] = frozenset({("A", "M"), ("M", "A")})
-"""The pairs of ``freq_code`` and the frequency a period's form implies that UN Comtrade does
-not answer with data, each refused before the call: ``("A", "M")`` is a month with ``A``.
+"""The pairs of ``freq_code`` and the frequency a period's form implies that UN Comtrade
+answered with no row where it was asked, each refused before the call: ``("A", "M")`` is a
+month with ``A``.
 
 A month, ``YYYYMM``, implies ``M`` and a year, ``YYYY``, ``A``; the refusal names the frequency
-the period implies (https://github.com/xippios/sdk-comtrade/issues/31). Every operation behind
-the seven tasks that take both, ``data/v1/get``, ``data/v1/getDa``, ``data/v1/getMetadata``,
-``tools/v1/getTradeBalance``, ``tools/v1/getBilateralData`` and ``public/v1/getWorldShare``,
-answered both pairs with HTTP 200 and no row for Switzerland, where ``A`` with the year answers
-its rows (``docs/upstream/OBSERVED.md``, "A month with ``A`` and a year with ``M`` answer no
-row"), so every validator refuses them.
+the period implies (https://github.com/xippios/sdk-comtrade/issues/31). Six operations answered
+both pairs with HTTP 200 and no row for Switzerland, where ``A`` with the year answers its
+rows: ``data/v1/get``, ``data/v1/getDa``, ``data/v1/getMetadata``,
+``tools/v1/getTradeBalance``, ``tools/v1/getBilateralData`` and ``public/v1/getWorldShare``
+(``docs/upstream/OBSERVED.md``, "A month with ``A`` and a year with ``M`` answer no row"). The
+refusal on the others follows those six without a recording of their own:
+``data/v1/getTariffline``, ``data/v1/getDaTariffline``, ``data/v1/getSUV``, the five that the
+``_preview`` tasks call under ``public/v1``, and ``data/v1/getTradeMatrix``, whose spec lists
+``A`` and years alone, which ``validate_trade_matrix`` checks itself.
 """
 
 UNANSWERED_CL_CODES: Mapping[str, str] = {
@@ -611,8 +615,9 @@ def _check_one_call(
 def _check_frequency(freq_code: str, period: Codes | None) -> None:
     """Refuse the first period whose implied frequency ``freq_code`` is not answered with.
 
-    A month implies ``M`` and a year ``A``; ``UNANSWERED_FREQUENCIES`` holds the pairs that
-    upstream does not answer with data. ``_check_period`` checked each period's shape before.
+    A month implies ``M`` and a year ``A``; ``UNANSWERED_FREQUENCIES`` holds the pairs and
+    says which operations answered them with no row. ``_check_period`` checked each period's
+    shape before.
     """
     if period is None:
         return
@@ -1086,7 +1091,7 @@ def validate_trade_matrix(
     ``validate_get``'s checks for the parameters the two share, except that ``freq_code``,
     ``cl_code`` and ``flow_code`` take what the spec lists here, ``TRADE_MATRIX_FREQ_CODE``,
     ``TRADE_MATRIX_CL_CODE`` and ``TRADE_MATRIX_FLOW_CODES``, and that a month is refused, since
-    the spec words ``period`` as a year. The spec alone backs these refusals: no recording shows
+    the spec words ``period`` as a year. The spec backs these refusals, and no recording shows
     what ``getTradeMatrix`` answers to ``M``, to a month or to another flow, and it answered the
     one other classification asked, ``HS``. ``period`` takes at most ``MAX_PERIODS`` periods, one
     call's, and no recording shows its answer to a 13th either. A product code is checked by

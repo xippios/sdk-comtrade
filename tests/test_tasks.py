@@ -5404,8 +5404,8 @@ KEYLESS_TASKS = {
 def test_the_keyless_tasks_check_their_arguments_before_the_call(
     task: str, arguments: dict[str, Any], fragment: str, respx_mock: respx.MockRouter
 ) -> None:
-    """A code that its packaged list lacks, and a month with ``freq_code`` ``"A"``, which every
-    operation recorded answered with no row, are refused before the call."""
+    """A code that its packaged list lacks, and a month with ``freq_code`` ``"A"``, which the
+    six operations asked for one answered with no row, are refused before the call."""
     with pytest.raises(InvalidRequestError) as info:
         getattr(tasks, task)(**{**KEYLESS_TASKS[task], **arguments})
     assert str(info.value).startswith(fragment)
