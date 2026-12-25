@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "src" / "xippios" / "comtrade"
 OBSERVED = ROOT / "docs" / "upstream" / "OBSERVED.md"
 OPERATION = re.compile(
-    r"`(?:data/v1/get(?:Da|Metadata|LiveUpdate|Tariffline|DaTariffline)?"
+    r"`(?:data/v1/get(?:Da|Metadata|LiveUpdate|Tariffline|DaTariffline|SUV)?"
     r"|tools/v1/get(?:TradeBalance|BilateralData)"
     r"|public/v1/(?:get(?:ComtradeReleases|WorldShare|Metadata|DA|DATariffline)"
     r"|preview(?:Tariffline)?)|files/v1/app/reference/[A-Za-z0-9]+\.json)`"
