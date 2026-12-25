@@ -10,7 +10,7 @@ The import path is `xippios.comtrade` (sdk-core ADR-0006); `src/xippios/` is a
 namespace package.
 Where the API's operation ids repeat across its services, `api/` keeps one module per service
 instead, named after the service, and this file says so (conventions §2): `api/public.py`
-holds the Public product's keyless twins of three `data/v1` operations, whose names from
+holds the Public product's keyless twins of four `data/v1` operations, whose names from
 their paths repeat those of the keyed wrappers, and their fixtures stand under
 `public_<wrapper>/`.
 
@@ -35,15 +35,16 @@ src/xippios/comtrade/
   api/             one module per operation, named after it, or after its path where the
                    operationId is opaque: get (get and get_count_only, data/v1/get),
                    get_da, get_metadata, get_live_update, get_tariffline, get_da_tariffline,
-                   get_suv, get_trade_matrix, get_trade_balance, get_bilateral_data,
+                   get_suv, get_trade_matrix, get_mbs, get_trade_balance, get_bilateral_data,
                    get_comtrade_releases, get_world_share, preview, preview_tariffline;
-                   public, the service module of the twins get_metadata, get_da and
-                   get_da_tariffline of public/v1; reference, the public reference files;
-                   _query, the query strings in upstream's spelling
+                   public, the service module of the twins get_metadata, get_da,
+                   get_da_tariffline and get_mbs of public/v1; reference, the public reference
+                   files; _query, the query strings in upstream's spelling
   params.py        also PACKAGED_TABLES, CL_CODES_FROM_SPEC, TOOLS_FLOW_CODES,
                    SUV_FLOW_CODES, RECENT and classification_files(); what the spec lists for
                    the trade matrix, TRADE_MATRIX_FREQ_CODE, TRADE_MATRIX_CL_CODE and
-                   TRADE_MATRIX_FLOW_CODES; what the recordings of
+                   TRADE_MATRIX_FLOW_CODES, and for the MBS series, MBS_SERIES_TYPES,
+                   MBS_PERIOD_TYPES and MBS_TABLE_TYPES; what the recordings of
                    scripts/record_values.py settle: UNANSWERED_FREQUENCIES, UNANSWERED_CL_CODES,
                    UNANSWERED_TARIFFLINE_CL_CODES, UNANSWERED_PERIODS, TOOLS_CL_CODES,
                    WORLD_SHARE_CUT and FILTERING_MOS_CODES; EVERY_CMD_CODE,
@@ -54,6 +55,7 @@ src/xippios/comtrade/
                    validate_get(), validate_datasets(), validate_tariffline(),
                    validate_suv(), which takes years and the flows of SUV_FLOW_CODES,
                    validate_trade_matrix(), which takes years and what the spec lists,
+                   validate_mbs(), of both getMBS, which takes what their specs list or word,
                    validate_preview(), which takes PREVIEW_PER_CALL periods and product
                    codes, validate_trade_balance(),
                    validate_bilateral_data(), validate_world_share(),
@@ -82,6 +84,11 @@ tests/
                    of data/v1/getTradeMatrix, each beside the recording of data/v1/get for the
                    same query: the rows alike in TM, and in HS, which the task refuses before
                    the call, the schema that the spec gives both, what is sent, the other
+                   refusals and the note of an answer that may be cut
+  test_get_mbs.py  get_mbs, get_mbs_preview and their wrappers, offline, on the three recordings
+                   of data/v1/getMBS and the three of public/v1/getMBS: the rows of both
+                   tables and their model against the specs, the keyless answers beside the
+                   keyed ones, the query without series_type on both, what is sent, the
                    refusals and the note of an answer that may be cut
   test_scripts.py  the reference script's declaration, offline: its lists, its provenance
                    rows against the committed ones, the spec's lists, the reading of

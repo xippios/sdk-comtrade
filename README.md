@@ -8,12 +8,13 @@ retrieved_at, request).
 
 ## Scope
 
-Of UN Comtrade's API the package wraps seventeen of the 29 operations that its five API
+Of UN Comtrade's API the package wraps nineteen of the 29 operations that its five API
 products document (`docs/upstream/apidocs/`). Of Comtrade it wraps the final data, `data/v1/get`,
 which `count_data` asks with `countOnly` and `get_data` asks for the rows, the availability of
 the datasets, `data/v1/getDa`, their publication notes, `data/v1/getMetadata`, the release
 pipeline, `data/v1/getLiveUpdate`, the standard unit values, `data/v1/getSUV`, the trade
-matrix, `data/v1/getTradeMatrix`, and the tariff lines as each reporter files them with the
+matrix, `data/v1/getTradeMatrix`, the time series of the Monthly Bulletin of Statistics (MBS),
+`data/v1/getMBS`, and the tariff lines as each reporter files them with the
 availability of their datasets, `data/v1/getTariffline` and `data/v1/getDaTariffline`. The
 spec answers the trade matrix and the tariff lines with HTTP 403 "User not allowed" for a free
 key not on its allow-list, which their tasks raise as `AuthError`; the free key that the
@@ -21,16 +22,15 @@ package was recorded with reached both, and the availability of the tariff lines
 which needs no key, it wraps the recent releases,
 `public/v1/getComtradeReleases`, the shares of world trade, `public/v1/getWorldShare`, the two
 previews of final data and of tariff lines, `public/v1/preview` and
-`public/v1/previewTariffline`, and the twins of the metadata and of the availability,
-`public/v1/getMetadata`, `public/v1/getDA` and `public/v1/getDATariffline`. Of Comtrade Tools
+`public/v1/previewTariffline`, and the twins of the metadata, of the availability and of the
+MBS series, `public/v1/getMetadata`, `public/v1/getDA`, `public/v1/getDATariffline` and
+`public/v1/getMBS`. Of Comtrade Tools
 it wraps both operations, `tools/v1/getTradeBalance` and `tools/v1/getBilateralData`. Beside
 them the list tasks answer from UN Comtrade's public reference files, packaged with this
-version or fetched without the key. The twelve operations that no task wraps yet stand here
-with their public issues:
+version or fetched without the key. The ten operations that no task wraps yet stand here
+with their public issue:
 
-- The two MBS series, `data/v1/getMBS` and `public/v1/getMBS`
-  (https://github.com/xippios/sdk-comtrade/issues/43).
-- The ten operations of the premium Bulk and Async products, which a free key does not
+- Those of the premium Bulk and Async products, which a free key does not
   reach: `bulk/v1/get`, `bulk/v1/file`, `bulk/v1/getTariffline`, `bulk/v1/fileTariffline`,
   `bulk/v1/getClassic`, `bulk/v1/fileClassic`, the trade matrix's file
   `bulk/v1/fileTradeMatrix`, `async/v1/get`, `async/v1/getTariffline` and `async/v1/getDa`
@@ -40,8 +40,8 @@ A documented choice of a wrapped operation that a caller cannot make stands here
 public issue:
 
 - `format`, which the Help Center offers on the data operations as CSV and tab-separated
-  text beside the default JSON: the package asks for JSON
-  (https://github.com/xippios/sdk-comtrade/issues/45).
+  text beside the default JSON, and which the documents of both `getMBS` list: the package
+  asks for JSON (https://github.com/xippios/sdk-comtrade/issues/45).
 - A query of `get_trade_balance` or `get_bilateral_data` that names neither `reporter_code`
   nor `partner_code`, or no `cmd_code`, which the Tools specs take: the tasks refuse it
   before it is sent, since UN Comtrade offers no count on the Tools to check a query's size
@@ -59,6 +59,11 @@ public issue:
   year with `M`, as every task does (https://github.com/xippios/sdk-comtrade/issues/31), though
   no recording shows what `getSUV` answers to a year with `M`
   (https://github.com/xippios/sdk-comtrade/issues/128).
+- A 13th `period` in one call of `get_tariffline_data`, `get_suv` or `get_trade_matrix`, which
+  the documents of their operations do not forbid: the tasks refuse it before it is sent,
+  since UN Comtrade refused one on the final data and on the trade balance
+  (`docs/upstream/OBSERVED.md`), though no recording shows what these three operations answer
+  to it (https://github.com/xippios/sdk-comtrade/issues/132).
 
 What the package adds is the count before `get_data`, the calls of 12 periods that
 `get_data` sends a longer list of periods in, joining their rows, the check of each code
@@ -79,7 +84,7 @@ uv add "xippios-comtrade[http]"    # + FastAPI router
 ```
 
 Set `COMTRADE_API_KEY` in the environment. Nothing is read from files. The public
-operations (`get_comtrade_releases`, `get_world_share`, the five tasks named `_preview`) and
+operations (`get_comtrade_releases`, `get_world_share`, the six tasks named `_preview`) and
 the reference files need no key and send none.
 
 ## 30-second example
@@ -133,12 +138,16 @@ takes `freq_code` and `period` refuses a month with `freq_code="A"` or a year wi
 operations answered both with no row, `data/v1/get`, `data/v1/getDa`, `data/v1/getMetadata`,
 `tools/v1/getTradeBalance`, `tools/v1/getBilateralData` and `public/v1/getWorldShare`. No
 recording shows what the others answer to either, the tariff lines, `getSUV`,
-`getTradeMatrix` and the five `_preview` tasks: their refusal follows those six, and on
-`getTradeMatrix` upstream's document, which lists years alone. `get_world_share` refuses
-`period="recent"`, which it answered with HTTP 500 on every try. Every answer names the codes it was called with and
+`getTradeMatrix` and the five `_preview` tasks that take both: their refusal follows those six,
+and on `getTradeMatrix` upstream's document, which lists years alone. The two tasks of the MBS
+series take a `period_type` of their own in place of `freq_code` and refuse no pair, since no
+recording shows what `getMBS` answers to a `period_type` and a `period` that differ.
+`get_world_share` refuses `period="recent"`, which it answered with HTTP 500 on every try.
+Every answer names the codes it was called with and
 the reporter, partner, flow, customs, transport, supply, unit and frequency codes of its
 rows in `meta.names`, by the packaged lists, so an answer without rows names what the
-call asked for.
+call asked for. The codes of the MBS series are its own, of no packaged list, and a row carries
+each name that upstream gives them, so `meta.names` is empty there.
 
 ```python
 from xippios.comtrade import (
@@ -181,8 +190,8 @@ share.world_share, share.last_released  # Decimal('0.01651852126450239'), its re
 ```
 
 Without a key, the public previews answer one period and one product code a call, at most
-500 records, and the public twins of the metadata and the availability answer what the keyed
-tasks answer. `list_trade_data_items` says what each column of the data means, from the
+500 records, and the public twins of the metadata, the availability and the MBS series answer
+what the keyed tasks answer. `list_trade_data_items` says what each column of the data means, from the
 packaged `TradeDataItems.json`, without a call:
 
 ```python
@@ -277,6 +286,51 @@ other classification asked, `"HS"`, it answered, with the rows that `get_data` r
 A 13th year is refused too, as one call of `get_data` takes 12, though the document names no
 limit and no recording shows the answer to one.
 
+`get_mbs` answers the time series of UN Comtrade's Monthly Bulletin of Statistics (MBS), two
+tables from 1946 on: `T35`, a country's total trade, and `T38`, its conversion factors. A row is
+one country, trade flow and period, and `get_mbs_preview` reads the same series without a key:
+
+```python
+from xippios.comtrade import get_mbs, get_mbs_preview
+
+us_and_jp = {"country_code": ["842", "392"]}  # the United States and Japan
+trade = get_mbs(series_type="T35.A.V.$", year="2022", **us_and_jp).data  # 4 rows
+exports = next(row for row in trade if (row.country_code, row.trade_flow) == (842, "X"))
+exports.value, exports.currency_type, exports.value_unit  # Decimal('2065156.9714'), '$', 'M'
+factors = get_mbs(series_type="T38.A.CF.", year="2022", **us_and_jp).data
+factors[0].country_english_name, factors[0].value  # 'Japan', Decimal('0.00760467')
+june = get_mbs_preview(series_type="T35.M.V.$", period="202206", **us_and_jp).data  # keyless
+june[0].period, june[0].period_in_date  # '202206', datetime.date(2022, 6, 1)
+```
+
+`series_type` names the table, the frequency, the measurement and the currency, one of six
+values a call. `get_mbs` requires it, as its document does, and UN Comtrade answered a query
+without it with HTTP 404. `get_mbs_preview`, asked the annual `T35` query above, answered the
+rows of `get_mbs`, each field alike, and without `series_type` the rows of both tables. Upstream
+says neither which dollar the `$` of `T35` is nor what its `M` stands for, so the package
+converts and scales nothing.
+
+The parameters are the MBS's own. `series_type`, `period_type` (`"A"`, `"Q"`, `"M"`) and
+`table_type` take the values that upstream's documents list, `year` four digits and `period`
+years or months, as the documents word them, and any other value is refused before the call;
+no recording shows what `getMBS` answers to one. An annual row prints its `period` as `202252`,
+which is no month: ask for it by `year`. `country_code` is checked as a number alone, since no
+document lists the countries of the MBS.
+
+What the documents list or leave open is sent, and few answers to it are recorded. With the key
+they are the two annual series, `T35.A.V.$` and `T38.A.CF.`, asked by `year`. Without it they
+are `T35.A.V.$` by `year`, `T35.M.V.$` by the `period` of June 2022, and the year 2022 without
+`series_type`, with `period_type="A"`. So no recording shows what `getMBS` answers to a `period`
+with the key, to a monthly series with the key or a monthly `T38` without it, to a quarterly
+series, to `period_type` `"Q"` or `"M"` or to any beside `series_type`, to a `table_type`, to a
+country that the MBS does not have, to more than one year or period, for which no document names
+a limit, or to a `period` of another frequency than `series_type`.
+
+`get_mbs` sends one keyed request, tried at most 4 times, leaves `meta.total` `None` and notes
+an answer of 100,000 rows, the most that the Help Center gives a call with a free key. The
+largest answer recorded without the key holds 8 rows, and no recording shows whether the 500
+records that the Help Center gives a preview bind it.
+
 Two Tools operations, which upstream's spec marks "EXPERIMENTAL - USE SPARINGLY", put
 exports beside imports and a reporter's figures beside its partners' mirror figures:
 
@@ -310,8 +364,8 @@ would cut the answer at 100,000 rows without saying so; `meta.total` is the coun
 `max_records`, upstream's `maxRecords`, the count still comes first, a count above it is no
 refusal, and a note says that the rows are a sample of the query.
 
-UN Comtrade takes at most 12 periods a call, and `get_data` takes up to 120: it sends a
-longer list in calls of 12, in the order given, and counts every call before it fetches any,
+UN Comtrade's final data takes at most 12 periods a call, and `get_data` takes up to 120: it
+sends a longer list in calls of 12, in the order given, and counts every call before it fetches any,
 so a total above 100,000 raises `QueryTooLarge` with each call's count before any data is
 fetched, and a call that counts 0 is not fetched. The rows come call after call, each call's
 in upstream's order.
@@ -391,6 +445,7 @@ the task takes a list.
 | `data/v1/getDaTariffline/{typeCode}/{freqCode}/{clCode}` | `get_tariffline_availability(type_code, freq_code, cl_code, *, reporter_code=, period=, published_date_from=, published_date_to=)` | `comtrade_get_tariffline_availability` | alpha |
 | `data/v1/getSUV/{typeCode}/{freqCode}/{clCode}` | `get_suv(type_code, freq_code, cl_code, *, period=, cmd_code=, flow_code=, qty_unit_code=)` | `comtrade_get_suv` | alpha |
 | `data/v1/getTradeMatrix/{typeCode}/{freqCode}/{clCode}` | `get_trade_matrix(type_code, freq_code, cl_code, *, reporter_code=, period=, partner_code=, cmd_code=, flow_code=, aggregate_by=, include_desc=)` | `comtrade_get_trade_matrix` | alpha |
+| `data/v1/getMBS` | `get_mbs(*, series_type, year=, country_code=, period=, period_type=, table_type=)` | `comtrade_get_mbs` | alpha |
 | `public/v1/getComtradeReleases`, keyless | `get_comtrade_releases()` | `comtrade_get_comtrade_releases` | alpha |
 | `public/v1/getWorldShare/{typeCode}/{freqCode}`, keyless | `get_world_share(type_code, freq_code, *, reporter_code=None, period=None)` | `comtrade_get_world_share` | alpha |
 | `public/v1/preview/{typeCode}/{freqCode}/{clCode}`, keyless | `get_data_preview(type_code, freq_code, cl_code, *, reporter_code=, period=, partner_code=, cmd_code=, flow_code=)` | `comtrade_get_data_preview` | alpha |
@@ -398,6 +453,7 @@ the task takes a list.
 | `public/v1/getMetadata/{typeCode}/{freqCode}/{clCode}`, keyless | `get_metadata_preview(type_code, freq_code, cl_code, *, reporter_code=, period=)` | `comtrade_get_metadata_preview` | alpha |
 | `public/v1/getDA/{typeCode}/{freqCode}/{clCode}`, keyless | `get_data_availability_preview(type_code, freq_code, cl_code, *, reporter_code=, period=)` | `comtrade_get_data_availability_preview` | alpha |
 | `public/v1/getDATariffline/{typeCode}/{freqCode}/{clCode}`, keyless | `get_tariffline_availability_preview(type_code, freq_code, cl_code, *, reporter_code=, period=)` | `comtrade_get_tariffline_availability_preview` | alpha |
+| `public/v1/getMBS`, keyless | `get_mbs_preview(*, series_type=, year=, country_code=, period=, period_type=, table_type=)` | `comtrade_get_mbs_preview` | alpha |
 | `tools/v1/getTradeBalance/{typeCode}/{freqCode}/{clCode}` | `get_trade_balance(type_code, freq_code, cl_code, *, reporter_code=, period=, partner_code=, ...)` | `comtrade_get_trade_balance` | alpha; experimental upstream |
 | `tools/v1/getBilateralData/{typeCode}/{freqCode}/{clCode}` | `get_bilateral_data(type_code, freq_code, cl_code, *, reporter_code=, period=, partner_code=, cmd_code=, flow_code=, ...)`, returns `BilateralData` (`note`, `timestamp_requested`, the rows as `data`) | `comtrade_get_bilateral_data` | alpha; experimental upstream |
 | `files/v1/app/reference/Reporters.json`, packaged | `list_reporters(*, search=None)` | `comtrade_list_reporters` | alpha |
@@ -407,7 +463,7 @@ the task takes a list.
 | `files/v1/app/reference/ListofReferences.json`, packaged | `list_classifications(*, category=None)` | `comtrade_list_classifications` | alpha |
 | `files/v1/app/reference/TradeDataItems.json`, packaged | `list_trade_data_items()` | `comtrade_list_trade_data_items` | alpha |
 
-The package covers these twenty-four tasks and requires xippios-core 0.5.x (`~=0.5.0`); 0.3.0
+The package covers these twenty-six tasks and requires xippios-core 0.5.x (`~=0.5.0`); 0.3.0
 does not work with core 0.5.0. The slices `get_bilateral_flows`, `get_world_trade` and
 `get_mirror_flows`, the ranking `get_top_partners` and `get_commodity_series`, which 0.3.0
 served, left after it: a task of a source fixes no filter, sort, rank or cut for the

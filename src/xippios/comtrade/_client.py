@@ -198,7 +198,9 @@ def classify(response: httpx.Response) -> XippiosError | None:
       "Out of call volume quota. Quota will be replenished in HH:MM:SS." The spec's 403
       reads "APIM quota / access denial"; this answer was not observed (never provoked).
     - Everything else falls through to the core mapping: 401 (``invalid_key.json``,
-      ``GatewayError`` body) and a 403 "User not allowed" become ``AuthError``, 429
+      ``GatewayError`` body) and a 403 "User not allowed" become ``AuthError``, the gateway's
+      404 to ``data/v1/getMBS`` without the ``series_type`` that it requires
+      (``get_mbs/us_and_jp_2022_no_series_type.json``) ``NotFoundError``, 429
       ``RateLimitError`` with ``Retry-After``, a 5xx ``UpstreamError`` with upstream's
       body, retried: ``public/v1/getWorldShare`` answered ``period=recent`` with HTTP
       500, ``count`` -1 and ``error`` an object, "Something went wrong. Please try again

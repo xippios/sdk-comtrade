@@ -69,6 +69,7 @@ from xippios.comtrade.api.get_comtrade_releases import ENDPOINT as GET_COMTRADE_
 from xippios.comtrade.api.get_da import ENDPOINT as GET_DA
 from xippios.comtrade.api.get_da_tariffline import ENDPOINT as GET_DA_TARIFFLINE
 from xippios.comtrade.api.get_live_update import ENDPOINT as GET_LIVE_UPDATE
+from xippios.comtrade.api.get_mbs import ENDPOINT as GET_MBS
 from xippios.comtrade.api.get_metadata import ENDPOINT as GET_METADATA
 from xippios.comtrade.api.get_suv import ENDPOINT as GET_SUV
 from xippios.comtrade.api.get_tariffline import ENDPOINT as GET_TARIFFLINE
@@ -95,6 +96,7 @@ from xippios.comtrade.models import (
     DataAvailability,
     DataAvailabilityTariffline,
     LiveUpdateRecord,
+    MbsRecord,
     MetadataDataset,
     PartnerArea,
     Reference,
@@ -120,6 +122,7 @@ from xippios.comtrade.params import (
     validate_code_list,
     validate_datasets,
     validate_get,
+    validate_mbs,
     validate_preview,
     validate_reference_category,
     validate_suv,
@@ -138,6 +141,8 @@ __all__ = [
     "get_data_availability_preview",
     "get_data_preview",
     "get_live_update",
+    "get_mbs",
+    "get_mbs_preview",
     "get_metadata",
     "get_metadata_preview",
     "get_suv",
@@ -739,16 +744,17 @@ def _may_hold_more(
 ) -> str | None:
     """The note of an answer whose rows reach the most the call asked for: more may match.
 
-    ``get_tariffline_data``, ``get_suv`` and ``get_trade_matrix`` carry it. No count of UN
-    Comtrade's tells the rows of a query of tariff lines: ``countOnly`` counted 10 records for a
-    query that answered 47 rows (``docs/upstream/OBSERVED.md``, "The free key reaches the tariff
-    lines"), and the spec of ``getSUV`` lists no count. That of ``getTradeMatrix`` lists none
-    either, but ``count_data`` counts the rows of ``data/v1/get`` in ``TM``, so its note says
-    ``uncounted`` of the operation alone. So an answer of ``max_records`` rows may hold less than
-    the query, and so may one of ``RECORD_LIMIT``, the most UN Comtrade serves in one call, past
-    which it cut the answers of ``data/v1/get`` without a word ("Over 100,000 records the
-    answer is cut without a word"; https://github.com/xippios/sdk-comtrade/issues/24). The
-    note is that fact alone, one sentence, and says no more of what to do (conventions §4).
+    ``get_tariffline_data``, ``get_suv``, ``get_mbs`` and ``get_trade_matrix`` carry it. No count
+    of UN Comtrade's tells the rows of a query of tariff lines: ``countOnly`` counted 10 records
+    for a query that answered 47 rows (``docs/upstream/OBSERVED.md``, "The free key reaches the
+    tariff lines"), and the specs of ``getSUV`` and of ``getMBS`` list no count. That of
+    ``getTradeMatrix`` lists none either, but ``count_data`` counts the rows of ``data/v1/get`` in
+    ``TM``, so its note says ``uncounted`` of the operation alone. So an answer of ``max_records``
+    rows may hold less than the query, and so may one of ``RECORD_LIMIT``, the most UN Comtrade
+    serves in one call, past which it cut the answers of ``data/v1/get`` without a word ("Over
+    100,000 records the answer is cut without a word";
+    https://github.com/xippios/sdk-comtrade/issues/24). The note is that fact alone, one sentence,
+    and says no more of what to do (conventions §4).
     """
     if max_records is not None:
         if rows < max_records:
@@ -804,8 +810,8 @@ async def get_tariffline_data_async(
         reporter_code: Reporters, one or a list, as ``list_reporters`` lists them, e.g.
             ``"757"`` Switzerland.
         period: Years ``"2023"`` or months ``"202305"``, one or a list of at most 12, one
-            call's. A month with ``freq_code`` ``"A"`` or a year with ``"M"`` is refused
-            before the call.
+            call's; no answer to a 13th is recorded here. A month with ``freq_code`` ``"A"``
+            or a year with ``"M"`` is refused before the call.
         partner_code: Partners, one or a list, as ``list_partners`` lists them, e.g.
             ``"76"`` Brazil.
         partner2_code: Second partners, one or a list, codes of ``list_partners``; a row
@@ -939,7 +945,8 @@ async def get_suv_async(
         cl_code: Product classification, as ``list_codes("clCode")`` lists it: ``"HS"``, the
             one recorded here, whose rows carry ``classification_code`` ``"HS"``.
         period: Years, one or a list of at most 12, one call's: ``"2022"``,
-            ``["2021", "2022"]``. A month such as ``"202206"`` is refused before the call.
+            ``["2021", "2022"]``; no answer to a 13th is recorded here. A month such as
+            ``"202206"`` is refused before the call.
         cmd_code: Product codes of ``cl_code``, one or a list, as
             ``list_commodities(cl_code)`` lists them: ``"090111"`` coffee,
             ``["010121", "090111"]``. A code that the classification file of ``cl_code``
@@ -1055,6 +1062,68 @@ async def get_trade_matrix_async(
     meta = ResultMeta(
         source=SOURCE,
         endpoint=GET_TRADE_MATRIX,
+        request=request,
+        retrieved_at=answer.retrieved_at,
+        notes=[more] if more else [],
+    )
+    return Result(data=rows, meta=meta)
+
+
+async def get_mbs_async(
+    *,
+    series_type: str,
+    year: Codes | None = None,
+    country_code: Codes | None = None,
+    period: Codes | None = None,
+    period_type: str | None = None,
+    table_type: str | None = None,
+) -> Result[list[MbsRecord]]:
+    """Fetch UN Comtrade's MBS series: a country's total trade or its conversion factors.
+
+    Upstream's ``getMBS``, "historical time series" of two tables of the Monthly Bulletin of
+    Statistics, from 1946: ``T35``, total trade, and ``T38``, conversion factors. One row per
+    country, trade flow and period, its ``value`` as sent, with ``currency_type`` ``"$"`` and
+    ``value_unit`` ``"M"`` on ``T35``, which upstream does not explain. ``get_mbs_preview``
+    answered the same rows without the key. One keyed request, at most 4 attempts, and no
+    count: ``meta.total`` stays ``None``, and an answer of 100,000 rows carries a note that the
+    query may hold more, so name countries and years. Each argument is checked before the call
+    by what upstream's document lists or words, and a problem raises ``InvalidRequestError``.
+
+    Args:
+        series_type: One series, by table, frequency, measurement and currency:
+            ``"T35.A.V.$"`` annual, ``"T35.Q.V.$"`` quarterly or ``"T35.M.V.$"`` monthly total
+            trade, ``"T38.A.CF."``, ``"T38.Q.CF."`` or ``"T38.M.CF."`` conversion factors.
+            Required: upstream answered a query without it with HTTP 404. With the key the two
+            annual series are recorded here, and no answer to a quarterly or a monthly one.
+        year: Years, one or a list, ``"2022"``, ``["2021", "2022"]``. Omit for any year. Upstream
+            names no limit, and no answer to more than one is recorded here.
+        country_code: Countries by their number, one or a list: ``"842"`` United States,
+            ``["842", "392"]`` with Japan. Upstream lists no country of the MBS, so any number is
+            sent, and no answer to one that the MBS does not have is recorded here.
+        period: Months ``"202206"`` or years ``"2022"``, one or a list. No answer to it is
+            recorded here with the key; ``get_mbs_preview`` answered June 2022 in
+            ``"T35.M.V.$"``. Ask for an annual row by ``year``: its own ``period``,
+            ``"202252"``, is no month and is refused before the call.
+        period_type: ``"A"`` annual, ``"Q"`` quarterly or ``"M"`` monthly, which ``series_type``
+            names too: no answer to any of them beside a ``series_type`` is recorded here.
+        table_type: ``"T35"`` or ``"T38"``, which ``series_type`` names too: no answer to it is
+            recorded here.
+    """
+    request = validate_mbs(
+        series_type=series_type,
+        year=year,
+        country_code=country_code,
+        period=period,
+        period_type=period_type,
+        table_type=table_type,
+        keyed=True,
+    )
+    answer = await api.get_mbs(**joined(request))
+    rows = answer.payload.data
+    more = _may_hold_more(len(rows), None)
+    meta = ResultMeta(
+        source=SOURCE,
+        endpoint=GET_MBS,
         request=request,
         retrieved_at=answer.retrieved_at,
         notes=[more] if more else [],
@@ -1655,6 +1724,65 @@ async def get_tariffline_availability_preview_async(
     return Result(data=answer.payload.data, meta=meta)
 
 
+async def get_mbs_preview_async(
+    *,
+    series_type: str | None = None,
+    year: Codes | None = None,
+    country_code: Codes | None = None,
+    period: Codes | None = None,
+    period_type: str | None = None,
+    table_type: str | None = None,
+) -> Result[list[MbsRecord]]:
+    """Fetch UN Comtrade's MBS series without a key: total trade or conversion factors.
+
+    Upstream's public ``getMBS``, the keyless twin of ``get_mbs``: it answered the 2022 total
+    trade of the United States and Japan with the rows that ``get_mbs`` answers, each field
+    alike, and it takes a query without ``series_type``, which it answered with both tables.
+    Keyless: no key is sent and no daily quota is spent. One request, at most 4 attempts, and no
+    count: ``meta.total`` stays ``None``. How many records it serves is not known: the largest
+    recorded answer holds 8, and no recording shows whether the 500 records that the Help Center
+    gives a preview bind it, so name countries and years. Arguments are checked as those of
+    ``get_mbs``, before the call.
+
+    Args:
+        series_type: One series, by table, frequency, measurement and currency:
+            ``"T35.A.V.$"`` annual, ``"T35.Q.V.$"`` quarterly or ``"T35.M.V.$"`` monthly total
+            trade, ``"T38.A.CF."``, ``"T38.Q.CF."`` or ``"T38.M.CF."`` conversion factors. Omit
+            for both tables. Without the key ``"T35.A.V.$"`` and ``"T35.M.V.$"`` are recorded
+            here, and no answer to a quarterly series or to one of ``T38`` by its name.
+        year: Years, one or a list, ``"2022"``, ``["2021", "2022"]``. Omit for any year. Upstream
+            names no limit, and no answer to more than one is recorded here.
+        country_code: Countries by their number, one or a list: ``"842"`` United States,
+            ``["842", "392"]`` with Japan. Upstream lists no country of the MBS, so any number is
+            sent, and no answer to one that the MBS does not have is recorded here.
+        period: Months ``"202206"`` or years ``"2022"``, one or a list. June 2022 is recorded
+            here without the key, in ``"T35.M.V.$"``, a year or a second month is not. Ask for an
+            annual row by ``year``: its own ``period``, ``"202252"``, is no month and is refused
+            before the call.
+        period_type: ``"A"`` annual, recorded here without ``series_type``, ``"Q"`` quarterly or
+            ``"M"`` monthly. No answer to ``"Q"`` or ``"M"`` is recorded here, nor to any of the
+            three beside a ``series_type``.
+        table_type: ``"T35"`` or ``"T38"``; no answer to it is recorded here.
+    """
+    request = validate_mbs(
+        series_type=series_type,
+        year=year,
+        country_code=country_code,
+        period=period,
+        period_type=period_type,
+        table_type=table_type,
+        keyed=False,
+    )
+    answer = await api.public.get_mbs(**joined(request))
+    meta = ResultMeta(
+        source=SOURCE,
+        endpoint=api.public.GET_MBS,
+        request=request,
+        retrieved_at=answer.retrieved_at,
+    )
+    return Result(data=answer.payload.data, meta=meta)
+
+
 async def list_reporters_async(*, search: str | None = None) -> Result[list[Reporter]]:
     """List the reporters UN Comtrade has trade data from, with the codes reporter_code takes.
 
@@ -1855,6 +1983,8 @@ get_data_availability = sync(get_data_availability_async)
 get_data_availability_preview = sync(get_data_availability_preview_async)
 get_data_preview = sync(get_data_preview_async)
 get_live_update = sync(get_live_update_async)
+get_mbs = sync(get_mbs_async)
+get_mbs_preview = sync(get_mbs_preview_async)
 get_metadata = sync(get_metadata_async)
 get_metadata_preview = sync(get_metadata_preview_async)
 get_suv = sync(get_suv_async)

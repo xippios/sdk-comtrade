@@ -13,7 +13,8 @@ against them, and the free-form ones by shape, before anything is sent (sdk-core
 ``validate_datasets`` does the same for ``data/v1/getDa``, ``data/v1/getMetadata`` and
 ``data/v1/getDaTariffline``, ``validate_tariffline`` for ``data/v1/getTariffline``,
 ``validate_suv`` for ``data/v1/getSUV``, ``validate_trade_matrix`` for
-``data/v1/getTradeMatrix``,
+``data/v1/getTradeMatrix``, ``validate_mbs`` for ``data/v1/getMBS`` and its keyless twin
+``public/v1/getMBS``, against the values their documents list and by shape,
 ``validate_trade_balance`` and ``validate_bilateral_data`` for the Tools operations
 ``tools/v1/getTradeBalance`` and ``tools/v1/getBilateralData``, ``validate_world_share``
 for ``public/v1/getWorldShare`` and ``validate_preview`` for ``public/v1/preview`` and
@@ -88,6 +89,9 @@ __all__ = [
     "EVERY_CMD_CODE",
     "FILE_ASKED",
     "FILTERING_MOS_CODES",
+    "MBS_PERIOD_TYPES",
+    "MBS_SERIES_TYPES",
+    "MBS_TABLE_TYPES",
     "PACKAGE",
     "PACKAGED_LISTS",
     "PACKAGED_TABLES",
@@ -115,6 +119,7 @@ __all__ = [
     "validate_code_list",
     "validate_datasets",
     "validate_get",
+    "validate_mbs",
     "validate_preview",
     "validate_reference_category",
     "validate_suv",
@@ -229,9 +234,12 @@ rows: ``data/v1/get``, ``data/v1/getDa``, ``data/v1/getMetadata``,
 ``tools/v1/getTradeBalance``, ``tools/v1/getBilateralData`` and ``public/v1/getWorldShare``
 (``docs/upstream/OBSERVED.md``, "A month with ``A`` and a year with ``M`` answer no row"). The
 refusal on the others follows those six without a recording of their own:
-``data/v1/getTariffline``, ``data/v1/getDaTariffline``, ``data/v1/getSUV``, the five that the
-``_preview`` tasks call under ``public/v1``, and ``data/v1/getTradeMatrix``, whose spec lists
-``A`` and years alone, which ``validate_trade_matrix`` checks itself.
+``data/v1/getTariffline``, ``data/v1/getDaTariffline``, ``data/v1/getSUV``, the five under
+``public/v1`` that the ``_preview`` tasks with a ``freq_code`` call, and
+``data/v1/getTradeMatrix``, whose spec lists ``A`` and years alone, which
+``validate_trade_matrix`` checks itself. Both ``getMBS`` take no ``freqCode``: ``validate_mbs``
+compares their ``period_type``, a list of the MBS's own, with no period, since no recording
+shows what ``getMBS`` answers to two that differ.
 """
 
 UNANSWERED_CL_CODES: Mapping[str, str] = {
@@ -529,7 +537,11 @@ def _check_areas(argument: str, value: Codes | None, kind: str) -> None:
 
 
 def _check_period(
-    value: Codes | None, *, max_periods: int | None = MAX_PERIODS, series: bool = False
+    value: Codes | None,
+    *,
+    max_periods: int | None = MAX_PERIODS,
+    series: bool = False,
+    unasked: str | None = None,
 ) -> None:
     """Refuse the first period of no year's or month's shape, then more periods than allowed.
 
@@ -537,7 +549,12 @@ def _check_period(
     refuses past it, saying that nothing was sent and, below 120, naming ``--split-periods``,
     and refuses first a period listed twice, which past ``MAX_PERIODS`` could fall into two
     calls and come back twice (``_check_once``); else ``max_periods`` bounds them, ``None``
-    for no bound, and a list goes to upstream as given.
+    for no bound, and a list goes to upstream as given. UN Comtrade was recorded refusing a
+    13th on ``data/v1/get`` and ``tools/v1/getTradeBalance`` alone (``docs/upstream/OBSERVED.md``,
+    "A thirteenth period: HTTP 400"), so the refusal gives the bound as UN Comtrade's there, and
+    as the package's own on ``unasked``, the operation of a task that keeps it though no
+    recording asked that operation for a 13th
+    (https://github.com/xippios/sdk-comtrade/issues/132).
     """
     if value is None:
         return
@@ -552,6 +569,13 @@ def _check_period(
         _check_once(members)
         SERIES.check(len(members))
     elif max_periods is not None and len(members) > max_periods:
+        if unasked is not None:
+            raise _refused(
+                f"period lists {len(members)} periods, more than the {max_periods} that the "
+                f"package sends in one call of {unasked}",
+                f"No recording shows what UN Comtrade answers to a {max_periods + 1}th there; "
+                "data/v1/get and tools/v1/getTradeBalance refused one. Split the query by period.",
+            )
         raise _refused(
             f"period lists {len(members)} periods; UN Comtrade takes at most {MAX_PERIODS} per "
             "call, so split the query by period"
@@ -887,12 +911,13 @@ def validate_tariffline(
     """Check the arguments of a ``data/v1/getTariffline`` call before anything is sent.
 
     ``validate_get``'s checks for the parameters the two share, ``period`` at most
-    ``MAX_PERIODS`` periods, one call's, except that a classification is refused by
-    ``UNANSWERED_TARIFFLINE_CL_CODES``, ``H6``, and that ``"ALL"`` is refused by shape, as by
-    every task but ``count_data`` and ``get_data``, since only ``data/v1/get`` was recorded
-    answering it. Product codes are checked by shape alone: a tariff line's code has the digits
-    of its reporter's dataset, ``length_cmd_code``, which a classification file's codes need
-    not have. Values are never rewritten, and the first problem ends the checks.
+    ``MAX_PERIODS`` periods, one call's, though no recording shows ``getTariffline`` refusing a
+    13th (https://github.com/xippios/sdk-comtrade/issues/132), except that a classification is
+    refused by ``UNANSWERED_TARIFFLINE_CL_CODES``, ``H6``, and that ``"ALL"`` is refused by
+    shape, as by every task but ``count_data`` and ``get_data``, since only ``data/v1/get`` was
+    recorded answering it. Product codes are checked by shape alone: a tariff line's code has the
+    digits of its reporter's dataset, ``length_cmd_code``, which a classification file's codes
+    need not have. Values are never rewritten, and the first problem ends the checks.
 
     Returns:
         The arguments that are set, under the task's parameter names, in signature order.
@@ -906,7 +931,7 @@ def validate_tariffline(
     _check_list("cl_code", cl_code, "clCode")
     _check_answered_cl_code(cl_code, tariff_lines=True)
     _check_areas("reporter_code", reporter_code, "reporter")
-    _check_period(period)
+    _check_period(period, unasked="data/v1/getTariffline")
     _check_frequency(freq_code, period)
     _check_areas("partner_code", partner_code, "partner")
     _check_areas("partner2_code", partner2_code, "partner")
@@ -1011,15 +1036,15 @@ def validate_suv(
     """Check the arguments of a ``data/v1/getSUV`` call before anything is sent.
 
     ``validate_get``'s checks for the parameters the two share, ``period`` at most
-    ``MAX_PERIODS`` periods, one call's, though no recording shows ``getSUV`` refusing a 13th,
-    except that a month is refused with either ``freq_code``, that ``flow_code`` takes
-    ``SUV_FLOW_CODES`` alone and that ``"ALL"`` is refused by shape, as by every task but
-    ``count_data`` and ``get_data``. A year with ``freq_code`` ``"M"`` is refused as by every
-    task, though no recording shows what ``getSUV`` answers to it
-    (https://github.com/xippios/sdk-comtrade/issues/128). No HS edition is refused: the spec
-    lists ``"H0"`` to ``"H6"`` here, and no recording shows ``getSUV`` answering one.
-    ``qty_unit_code`` is one code of the packaged list. Values are never rewritten, and the
-    first problem ends the checks.
+    ``MAX_PERIODS`` periods, one call's, though no recording shows ``getSUV`` refusing a 13th
+    (https://github.com/xippios/sdk-comtrade/issues/132), except that a month is refused with
+    either ``freq_code``, that ``flow_code`` takes ``SUV_FLOW_CODES`` alone and that ``"ALL"`` is
+    refused by shape, as by every task but ``count_data`` and ``get_data``. A year with
+    ``freq_code`` ``"M"`` is refused as by every task, though no recording shows what ``getSUV``
+    answers to it (https://github.com/xippios/sdk-comtrade/issues/128). No HS edition is refused:
+    the spec lists ``"H0"`` to ``"H6"`` here, and no recording shows ``getSUV`` answering one.
+    ``qty_unit_code`` is one code of the packaged list. Values are never rewritten, and the first
+    problem ends the checks.
 
     Returns:
         The arguments that are set, under the task's parameter names, in signature order.
@@ -1031,7 +1056,7 @@ def validate_suv(
     _check_list("type_code", type_code, "typeCode")
     _check_list("freq_code", freq_code, "freqCode")
     _check_list("cl_code", cl_code, "clCode")
-    _check_period(period)
+    _check_period(period, unasked="data/v1/getSUV")
     _check_years(period, "data/v1/getSUV", ": it answered a month with no row")
     _check_frequency(freq_code, period)
     _check_cmd_code(cmd_code, cl_code)
@@ -1094,8 +1119,9 @@ def validate_trade_matrix(
     the spec words ``period`` as a year. The spec backs these refusals, and no recording shows
     what ``getTradeMatrix`` answers to ``M``, to a month or to another flow, and it answered the
     one other classification asked, ``HS``. ``period`` takes at most ``MAX_PERIODS`` periods, one
-    call's, and no recording shows its answer to a 13th either. A product code is checked by
-    shape alone, that of ``S3``, which the spec names its classification ("Commodity code S3
+    call's, and no recording shows its answer to a 13th either
+    (https://github.com/xippios/sdk-comtrade/issues/132). A product code is checked by shape
+    alone, that of ``S3``, which the spec names its classification ("Commodity code S3
     classification"), since upstream serves no classification file for ``TM``; ``"ALL"`` is
     refused by shape, as by every task but ``count_data`` and ``get_data``. Values are never
     rewritten, and the first problem ends the checks.
@@ -1121,7 +1147,7 @@ def validate_trade_matrix(
         f"get_data {over_mcp('get_data')} takes other classifications.",
     )
     _check_areas("reporter_code", reporter_code, "reporter")
-    _check_period(period)
+    _check_period(period, unasked="data/v1/getTradeMatrix")
     _check_years(period, "data/v1/getTradeMatrix")
     _check_areas("partner_code", partner_code, "partner")
     _check_cmd_code(cmd_code, "S3")
@@ -1138,6 +1164,115 @@ def validate_trade_matrix(
         flow_code=flow_code,
         aggregate_by=aggregate_by,
         include_desc=include_desc,
+    )
+
+
+MBS_SERIES_TYPES: tuple[str, ...] = (
+    "T35.A.V.$",
+    "T35.Q.V.$",
+    "T35.M.V.$",
+    "T38.A.CF.",
+    "T38.Q.CF.",
+    "T38.M.CF.",
+)
+"""The ``series_type`` values that the documents of both ``getMBS`` list, one per call.
+
+A table, ``T35`` "Total trade - value" or ``T38`` "Conversion factors", and a frequency, ``A``,
+``Q`` or ``M``, then the measurement and the currency. ``data/v1/getMBS`` was recorded answering
+``T35.A.V.$`` and ``T38.A.CF.``, and ``public/v1/getMBS`` ``T35.A.V.$`` and ``T35.M.V.$``, and the
+rows of ``T38.A.CF.`` in its answer to a query without ``series_type``. The rest is taken as the
+documents list it, with no recording: the quarterly series and ``T38.M.CF.`` on both operations,
+and ``T35.M.V.$`` on ``data/v1/getMBS``.
+"""
+
+MBS_PERIOD_TYPES: tuple[str, ...] = ("A", "Q", "M")
+"""The ``period_type`` values that the documents of both ``getMBS`` list: "A Annual", "Q
+Quarterly", "M Monthly". The MBS's own list, which holds ``Q`` where ``freqCode`` holds ``A``
+and ``M`` alone. ``A`` was asked of both without ``series_type``, which ``data/v1/getMBS`` answered
+with HTTP 404 and ``public/v1/getMBS`` with rows; no recording asks for ``Q`` or ``M``, nor for any
+of the three beside a ``series_type``."""
+
+MBS_TABLE_TYPES: tuple[str, ...] = ("T35", "T38")
+"""The ``table_type`` values that the documents of both ``getMBS`` list; no recording asks for
+one."""
+
+_YEAR = re.compile(r"[0-9]{4}")
+_NUMBER = re.compile(r"[0-9]+")
+
+
+def _check_mbs_value(argument: str, value: object, listed: Sequence[str]) -> None:
+    """Refuse a ``value`` that is not one of ``listed``, what the documents of ``getMBS`` list."""
+    if value is not None and value not in listed:
+        raise _refused(
+            f"{argument} {value!r} is not one that UN Comtrade's getMBS lists",
+            f"Ask for {_either(listed)}.",
+        )
+
+
+def _check_mbs_shape(argument: str, value: Codes | None, shape: re.Pattern[str], what: str) -> None:
+    """Refuse the first member of ``value`` whose text is not of ``shape``, ``what`` in words."""
+    if value is None:
+        return
+    for member in _members(argument, value):
+        if isinstance(member, bool) or not shape.fullmatch(str(member)):
+            raise _refused(f"{argument} {member!r} is not {what}")
+
+
+def validate_mbs(
+    *,
+    series_type: str | None = None,
+    year: Codes | None = None,
+    country_code: Codes | None = None,
+    period: Codes | None = None,
+    period_type: str | None = None,
+    table_type: str | None = None,
+    keyed: bool,
+) -> dict[str, Any]:
+    """Check the arguments of a call of either ``getMBS`` before anything is sent.
+
+    The parameters are the MBS's own, which the documents of ``data/v1/getMBS`` and
+    ``public/v1/getMBS`` list alike, and their words back each refusal: ``series_type``,
+    ``period_type`` and ``table_type`` take one value of their enums, ``year`` four digits and
+    ``period`` years or months. With ``keyed``, ``series_type`` is required, as the document of
+    ``data/v1/getMBS`` has it and as its recorded HTTP 404 shows. ``country_code`` is checked as
+    a number alone, which it is on every row, and against no packaged list, since no document
+    lists the countries of the MBS or gives them the codes of the reporters.
+
+    What no document rules out is sent, and no recording shows its answer: a country that the
+    MBS does not have, more than one ``year`` or ``period``, for which no document names a limit,
+    and a ``period_type``, a ``table_type`` or a ``period`` of another table or frequency than
+    ``series_type``. The one ``period`` recorded, June 2022, was asked of ``public/v1/getMBS``.
+    Values are never rewritten, and the first problem ends the checks.
+
+    Returns:
+        The arguments that are set, under the task's parameter names, in signature order.
+
+    Raises:
+        InvalidRequestError: The first problem, and that nothing was sent.
+    """
+    if keyed and series_type is None:
+        raise _refused(
+            "get_mbs needs series_type, which UN Comtrade's data/v1/getMBS requires",
+            f"get_mbs_preview {over_mcp('get_mbs_preview')} takes a query without it.",
+        )
+    _check_mbs_value("series_type", series_type, MBS_SERIES_TYPES)
+    _check_mbs_shape("year", year, _YEAR, "a year of four digits (YYYY, e.g. '2022')")
+    _check_mbs_shape(
+        "country_code",
+        country_code,
+        _NUMBER,
+        "a country's number, e.g. '842' for the United States",
+    )
+    _check_period(period, max_periods=None)
+    _check_mbs_value("period_type", period_type, MBS_PERIOD_TYPES)
+    _check_mbs_value("table_type", table_type, MBS_TABLE_TYPES)
+    return _set(
+        series_type=series_type,
+        year=year,
+        country_code=country_code,
+        period=period,
+        period_type=period_type,
+        table_type=table_type,
     )
 
 

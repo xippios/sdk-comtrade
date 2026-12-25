@@ -176,17 +176,18 @@ def test_the_key_is_the_one_variable_and_the_tool_set_takes_what_tasks_declares(
 SERVED = [
     "count_data", "get_bilateral_data", "get_comtrade_releases", "get_data",
     "get_data_availability", "get_data_availability_preview", "get_data_preview",
-    "get_live_update", "get_metadata", "get_metadata_preview", "get_suv",
-    "get_tariffline_availability", "get_tariffline_availability_preview", "get_tariffline_data",
-    "get_tariffline_data_preview", "get_trade_balance", "get_trade_matrix", "get_world_share",
+    "get_live_update", "get_mbs", "get_mbs_preview", "get_metadata", "get_metadata_preview",
+    "get_suv", "get_tariffline_availability", "get_tariffline_availability_preview",
+    "get_tariffline_data", "get_tariffline_data_preview", "get_trade_balance",
+    "get_trade_matrix", "get_world_share",
     "list_classifications", "list_codes", "list_commodities", "list_partners", "list_reporters",
     "list_trade_data_items",
 ]  # fmt: skip
 """The tasks: UN Comtrade's operations that the package wraps, and the lists it packages; the
-five keyless ``_preview`` tasks, ``list_trade_data_items`` and the two keyed tasks of tariff
-lines joined in 0.5.0 (https://github.com/xippios/sdk-comtrade/issues/23, #25, #27, #24), and
-``get_suv`` and ``get_trade_matrix`` in 0.6.0
-(https://github.com/xippios/sdk-comtrade/issues/43)."""
+first five keyless ``_preview`` tasks, ``list_trade_data_items`` and the two keyed tasks of
+tariff lines joined in 0.5.0 (https://github.com/xippios/sdk-comtrade/issues/23, #25, #27,
+#24), and ``get_suv``, ``get_trade_matrix``, ``get_mbs`` and its keyless ``get_mbs_preview`` in
+0.6.0 (https://github.com/xippios/sdk-comtrade/issues/43)."""
 
 LEFT = [
     "get_bilateral_flows", "get_commodity_series", "get_mirror_flows", "get_top_partners",
@@ -484,6 +485,8 @@ def test_the_keyword_arguments_stand_in_the_specs_one_order() -> None:
     """One concept at one position in every task: the filters in the spec's order, then the rest.
 
     The order is that of ``data/v1/get``'s parameters in ``docs/upstream/apidocs/comtrade.json``.
+    The two tasks of ``getMBS`` keep that of their own document, which lists three parameters of
+    the MBS before ``period`` (``tests/test_get_mbs.py``).
     """
     spec = json.loads((UPSTREAM / "apidocs" / "comtrade.json").read_text(encoding="utf-8"))
     operation = spec["paths"]["/get/{typeCode}/{freqCode}/{clCode}"]["get"]
@@ -495,6 +498,8 @@ def test_the_keyword_arguments_stand_in_the_specs_one_order() -> None:
             for name, parameter in inspect.signature(task).parameters.items()
             if parameter.kind is inspect.Parameter.KEYWORD_ONLY
         ]
+        if keywords[:3] == ["series_type", "year", "country_code"]:
+            keywords = keywords[3:]
         shared = [name for name in keywords if name in SPEC_ORDER]
         assert shared == [name for name in SPEC_ORDER if name in shared], task
         assert keywords[: len(shared)] == shared, task
@@ -3992,7 +3997,6 @@ def test_public_routes_end_to_end(replay_fixture: ReplayFixture) -> None:
 
 
 NOT_WRAPPED_YET: dict[int, tuple[str, ...]] = {
-    43: ("data/v1/getMBS", "public/v1/getMBS"),
     44: (
         "bulk/v1/get",
         "bulk/v1/file",
@@ -4024,11 +4028,12 @@ def _spec_operations() -> list[str]:
 
 def test_the_readme_scope_names_every_operation_once() -> None:
     """The README's ``## Scope`` names each of the 29 operations of UN Comtrade's five API
-    products once, by its path: the seventeen that the package wraps, the five keyless ones of
-    the Public product and the two of tariff lines among them, and each that it does not
+    products once, by its path: the nineteen that the package wraps, the six keyless ones that
+    the ``_preview`` tasks call and the two of tariff lines among them, and each that it does not
     wrap yet in a bullet with its public issue. Each documented choice of a wrapped operation
     that a caller cannot make stands in a bullet of its own with its public issue,
-    ``format`` of the Help Center, and so does the two Tools tasks'
+    ``format`` of the Help Center and the 13th period that three tasks refuse without a
+    recording among them, and so does the two Tools tasks'
     requirement of an area and a product code, which the package keeps until UN Comtrade
     counts a Tools query first (https://github.com/xippios/sdk-faostat/issues/58, part 2;
     https://github.com/xippios/sdk-comtrade/issues/72). ``maxRecords`` stands in none, since
@@ -4054,15 +4059,21 @@ def test_the_readme_scope_names_every_operation_once() -> None:
             "get_da_tariffline",
             "get_suv",
             "get_trade_matrix",
+            "get_mbs",
         )
-    } | {api.public.GET_METADATA, api.public.GET_DA, api.public.GET_DA_TARIFFLINE}
+    } | {
+        api.public.GET_METADATA,
+        api.public.GET_DA,
+        api.public.GET_DA_TARIFFLINE,
+        api.public.GET_MBS,
+    }
     not_wrapped = {operation for names in NOT_WRAPPED_YET.values() for operation in names}
     assert len(operations) == len(set(operations)) == 29
     assert set(operations) == wrapped | not_wrapped
-    assert len(wrapped) == 17
+    assert len(wrapped) == 19
     words = " ".join(scope.split())
-    assert "the package wraps seventeen of the 29 operations" in words
-    assert "The twelve operations that no task wraps yet" in words
+    assert "the package wraps nineteen of the 29 operations" in words
+    assert "The ten operations that no task wraps yet" in words
     assert not wrapped & not_wrapped
     spans = re.findall(r"`([^`\n]+)`", scope)
     for operation in operations:
@@ -4075,6 +4086,9 @@ def test_the_readme_scope_names_every_operation_once() -> None:
         assert f"{issue}{number})" in bullet, number
     (bullet,) = [item for item in bullets if "`format`" in item]
     assert f"{issue}45)" in bullet
+    (bullet,) = [item for item in bullets if f"{issue}132)" in item]
+    for name in ("`period`", "`get_tariffline_data`", "`get_suv`", "`get_trade_matrix`"):
+        assert name in bullet, name
     assert not [item for item in bullets if f"{issue}24)" in item], "both are wrapped"
     assert not [item for item in bullets if "`maxRecords`" in item]
     (tools,) = [item for item in bullets if "`get_trade_balance`" in item]
@@ -5625,7 +5639,7 @@ def test_the_tariff_line_tasks_take_the_arguments_of_their_operations() -> None:
 @pytest.mark.parametrize(
     ("arguments", "fragment"),
     [
-        ({"period": FOURTEEN_YEARS[:13]}, "period lists 13 periods; UN Comtrade takes at most 12"),
+        ({"period": FOURTEEN_YEARS[:13]}, "period lists 13 periods, more than the 12 that the"),
         ({"cmd_code": "ALL"}, "cmd_code 'ALL' is not a HS product code"),
         ({"cmd_code": "09011a"}, "cmd_code '09011a' is not a HS product code"),
         ({"reporter_code": "756"}, "756 is not a reporter_code in the packaged Reporters list"),
@@ -5646,6 +5660,35 @@ def test_get_tariffline_data_checks_its_arguments_before_the_call(
     assert str(info.value).startswith(fragment)
     assert "Nothing was sent." in str(info.value)
     assert not respx_mock.calls
+
+
+@pytest.mark.parametrize(
+    ("task", "check", "operation", "cl_code"),
+    [
+        ("get_tariffline_data", "validate_tariffline", "data/v1/getTariffline", "HS"),
+        ("get_suv", "validate_suv", "data/v1/getSUV", "HS"),
+        ("get_trade_matrix", "validate_trade_matrix", "data/v1/getTradeMatrix", "TM"),
+    ],
+)
+def test_a_13th_period_is_the_packages_own_refusal_where_no_recording_shows_one(
+    task: str, check: str, operation: str, cl_code: str, respx_mock: respx.MockRouter
+) -> None:
+    """The refusal says what the package sends, and claims no limit of UN Comtrade's on an
+    operation that was never asked 13 periods: ``data/v1/get`` and ``tools/v1/getTradeBalance``
+    were recorded refusing them, and their tasks' refusal says so
+    (https://github.com/xippios/sdk-comtrade/issues/133). Twelve pass the check."""
+    with pytest.raises(InvalidRequestError) as info:
+        getattr(tasks, task)("C", "A", cl_code, period=FOURTEEN_YEARS[:13])
+    assert str(info.value) == (
+        "period lists 13 periods, more than the 12 that the package sends in one call of "
+        f"{operation}. Nothing was sent. No recording shows what UN Comtrade answers to a 13th "
+        "there; data/v1/get and tools/v1/getTradeBalance refused one. Split the query by period."
+    )
+    assert not respx_mock.calls
+    twelve = getattr(importlib.import_module("xippios.comtrade.params"), check)(
+        "C", "A", cl_code, period=FOURTEEN_YEARS[:12]
+    )
+    assert twelve["period"] == FOURTEEN_YEARS[:12]
 
 
 def test_get_tariffline_availability_lists_the_tariff_line_datasets_with_the_key(

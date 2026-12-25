@@ -358,14 +358,20 @@ Probe: 2026-12-05, `data/v1/getTariffline`; sample
 A row of `data/v1/get` is about 900 bytes as sent, the envelope's share included: Switzerland's
 32 rows of 2023 are 28,843 bytes. One of `data/v1/getDa` is about 540, 169 rows in 91,029
 bytes, one of `tools/v1/getBilateralData` about 1,400, 13 rows in 18,216 bytes, and one of
-`data/v1/getTariffline` about 630, 47 rows in 29,665 bytes.
+`data/v1/getTariffline` about 630, 47 rows in 29,665 bytes. One of `data/v1/getSUV` is about
+260, 6 rows in 1,551 bytes, one of `data/v1/getTradeMatrix` about 900, 11 rows in 9,855 bytes,
+and one of `data/v1/getMBS` about 640, 4 rows in 2,555 bytes.
 
-Probe: 2026-10-23, 2026-10-28 and 2026-12-04, `data/v1/get`, `data/v1/getDa`,
-`tools/v1/getBilateralData` and `data/v1/getTariffline`; samples
+Probe: 2026-10-23, 2026-10-28, 2026-12-04 and 2026-12-25, `data/v1/get`, `data/v1/getDa`,
+`tools/v1/getBilateralData`, `data/v1/getTariffline`, `data/v1/getSUV`,
+`data/v1/getTradeMatrix` and `data/v1/getMBS`; samples
 `tests/fixtures/get/ch_exports_2023.json` and `tests/fixtures/get_da/all_reporters_2023.json`,
 recorded 2026-10-23, `tests/fixtures/get_bilateral_data/ch_us_exports_13_periods.json`,
-recorded 2026-10-28, and
-`tests/fixtures/get_tariffline/ch_coffee_imports_from_brazil_2023.json`, recorded 2026-12-04.
+recorded 2026-10-28,
+`tests/fixtures/get_tariffline/ch_coffee_imports_from_brazil_2023.json`, recorded 2026-12-04, and
+`tests/fixtures/get_suv/horses_and_coffee_2022.json`,
+`tests/fixtures/get_trade_matrix/ch_exports_2023_by_section.json` and
+`tests/fixtures/get_mbs/us_and_jp_2022_t35.json`, recorded 2026-12-25.
 
 ## The unit values
 
@@ -428,6 +434,55 @@ order and each field alike. They hold every customs procedure and mode of transp
 Probe: 2026-10-23 and 2026-12-25, `data/v1/getTradeMatrix` and `data/v1/get`; samples
 `tests/fixtures/get_trade_matrix/ch_exports_2023_cl_code_hs.json`, recorded 2026-12-25, and
 `tests/fixtures/get/ch_exports_2023.json`, recorded 2026-10-23.
+
+## The MBS series
+
+### `getMBS` answers an annual row and a monthly one
+
+`data/v1/getMBS` and `public/v1/getMBS`, which no article under `help/` names, answered one row
+for each country, trade flow and period, for the USA (`842`) and Japan (`392`), each with 26
+fields and the partner `0`, World. `T35.A.V.$`, asked for `year=2022`, answered the imports and
+the exports of each country, the USA's exports at 2,065,156.9714, where the document's example
+prints 2065156.971. `T38.A.CF.`, asked by its name of `data/v1/getMBS` alone, answered for the
+same query one factor for each country and flow, 1.0 for the USA and 0.00760467 for Japan.
+
+An annual row prints `period` as `202252`, `period_Number` as 0 and `period_In_Date` as
+`01/01/2022`. A row of June 2022, asked of `public/v1/getMBS` alone, by `period=202206` in
+`T35.M.V.$`, prints `202206`, 6 and `6/01/2022`, so the date has the month first, with one digit
+there and two on the annual row. `currency_Type` is `$` and `value_Unit` `M` on every row of
+`T35`, and both are `null` on those of `T38`; no document says which dollar the `$` is or what
+the `M` stands for. `base_Year` is `null` and `commodity_Classification` empty on every row.
+Neither operation was asked for a quarterly series, a monthly factor, a second year or period,
+`period_type` `Q` or `M`, or a `table_type`, and `data/v1/getMBS` for no `period` at all.
+
+Probe: 2026-12-25, `data/v1/getMBS` and `public/v1/getMBS`; samples
+`tests/fixtures/get_mbs/us_and_jp_2022_t35.json`,
+`tests/fixtures/get_mbs/us_and_jp_2022_t38.json` and
+`tests/fixtures/public_get_mbs/us_and_jp_202206_t35.json`.
+
+### `getMBS` without `series_type`: HTTP 404 with the key, both tables without it
+
+The document of `data/v1/getMBS` marks `series_type` as required, that of `public/v1/getMBS`
+does not. The query `year=2022`, `country_code=842,392` and `period_type=A` answered the key with
+HTTP 404 and `{ "statusCode": 404, "message": "Resource not found" }`, the gateway's words, which
+name no parameter. Without the key it answered HTTP 200 and eight rows, those of `T35.A.V.$` and
+of `T38.A.CF.` that the keyed operation answered for the same countries and year, each field
+alike, the two tables mixed.
+
+Probe: 2026-12-25, `data/v1/getMBS` and `public/v1/getMBS`; samples
+`tests/fixtures/get_mbs/us_and_jp_2022_no_series_type.json` and
+`tests/fixtures/public_get_mbs/us_and_jp_2022_no_series_type.json`.
+
+### `public/v1/getMBS` answers the rows of `data/v1/getMBS`
+
+Asked `T35.A.V.$` for the USA and Japan in 2022, the two operations answered the same four rows in
+the same order, each of the 26 fields alike, 104 values compared, and the envelopes differ in
+`elapsedTime` alone. One query was compared. The largest answer without the key holds eight rows,
+so none shows whether the 500 records that `help/subscriptions.md` gives a preview bind it.
+
+Probe: 2026-12-25, `data/v1/getMBS` and `public/v1/getMBS`; samples
+`tests/fixtures/get_mbs/us_and_jp_2022_t35.json` and
+`tests/fixtures/public_get_mbs/us_and_jp_2022_t35.json`.
 
 ## Availability, metadata and the release pipeline
 
@@ -762,7 +817,7 @@ documents lists a value but `A` and `M`: nineteen of the twenty list both, and t
 `getTradeMatrix` in `docs/upstream/apidocs/comtrade.json` lists `A` alone. Two of the
 documents name `Q Quarterly`, `docs/upstream/apidocs/comtrade.json` and
 `docs/upstream/apidocs/public.json`, each once, among the values of `period_type` of `getMBS`,
-the operations `data/v1/getMBS` and `public/v1/getMBS`, which the package does not wrap.
+the operations `data/v1/getMBS` and `public/v1/getMBS`, neither of which was asked for it.
 `public/v1/getDA/C/Q/HS`, sent without the key, answered HTTP 400 with `{"error": "Invalid
 parameter value", "details": [{"memberNames": ["freqCode"], "errorMessage": "The field freqCode
 is invalid"}]}`. No keyed data operation was asked for `Q`.
