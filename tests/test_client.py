@@ -5,10 +5,13 @@ end of the last answer, and ``RETRY`` a retry
 (https://github.com/xippios/sdk-comtrade/issues/115). Time is a ``Clock`` shaped by hand here,
 which a wait and a slow answer move on, so no test sleeps. The answers are recordings served at
 the requests they were recorded for, and core's limiter and the quota policy's pause stay off,
-as in every offline test, so each wait that a test reads is the package's own. The other tests
-of the client stand in ``tests/test_tasks.py``.
+as in every offline test, so each wait that a test reads is the package's own. The test of a
+spent quota beside the gap is marked ``rate_limited``, which keeps that pause, and its
+``QUOTA_SPENT`` is shaped by hand. The other tests of the client stand in
+``tests/test_tasks.py``.
 """
 
+import asyncio
 import random
 from pathlib import Path
 
@@ -27,6 +30,11 @@ GAP = 1.5
 SLOW = 4.0
 """How long a slow answer takes here: past the limiter's 1.5 s between starts, which then holds
 the next request back by nothing."""
+QUOTA_SPENT = {
+    "statusCode": 403,
+    "message": "Out of call volume quota. Quota will be replenished in 05:12:34.",
+}
+"""API Management's standard quota answer; not observed (never provoked)."""
 
 
 class Clock:
@@ -151,7 +159,9 @@ async def test_a_retry_after_a_429_waits_at_least_the_gap(
 
 
 @pytest.mark.anyio
-async def test_a_call_made_beside_another_waits_from_the_answer_that_ends_meanwhile() -> None:
+async def test_a_call_made_beside_another_waits_from_the_answer_that_ends_meanwhile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Of two calls made at once the second waits 1.5 s from the first one's turn, and where the
     first one's answer ends in that time, 1.5 s from its end.
 
@@ -170,12 +180,65 @@ async def test_a_call_made_beside_another_waits_from_the_answer_that_ends_meanwh
         clock.now += seconds
 
     gap = _client.AnswerGap(GAP, clock=clock, sleep=sleep)
+    monkeypatch.setattr(_client, "answer_gap", gap)
     request = httpx.Request("GET", f"{BASE_URL}/data/v1/getLiveUpdate")
-    await gap.before_request(request)
+    await _client._before_request(request)
     assert (clock.now, waits) == (100.0, []), "the first call waits for nothing"
-    await gap.before_request(request)
+    await _client._before_request(request)
     assert waits == [1.5, 1.0]
     assert clock.now == 100.0 + 1.0 + GAP
+
+
+@pytest.mark.rate_limited
+@pytest.mark.anyio
+async def test_calls_that_wait_out_the_gap_are_not_sent_once_the_quota_is_spent(
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Of four calls made at once the first draws the quota's 403 while the others wait. Each of
+    them is refused once its wait is over, sends nothing and takes no turn, so a call without the
+    key goes at once after them (sdk-core ADR-0033).
+
+    Marked ``rate_limited``, since the plugin turns the policy's pause off otherwise.
+    NOT RECORDED: ``QUOTA_SPENT``, the 403 the spec documents for a spent quota, composed in the
+    recorded gateway shape (conventions §10, kind 2).
+    """
+    answered = asyncio.Event()
+    waits: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        """A wait that ends after the first call's answer."""
+        waits.append(seconds)
+        await answered.wait()
+        await clock.sleep(seconds)
+
+    async def respond(request: httpx.Request) -> httpx.Response:
+        """The quota's answer, given once the other calls have come to their wait."""
+        await asyncio.sleep(0)
+        return httpx.Response(403, json=QUOTA_SPENT)
+
+    gap = _client.AnswerGap(GAP, clock=clock, sleep=sleep)
+    monkeypatch.setattr(_client, "answer_gap", gap)
+    route = respx_mock.get(f"{BASE_URL}/data/v1/get/C/A/HS").mock(side_effect=respond)
+    paced = AsyncClient(config, auth=auth, sleep=clock.sleep)
+    calls = [
+        asyncio.ensure_future(paced.get_answer("/data/v1/get/C/A/HS", params={"period": year}))
+        for year in ("2020", "2021", "2022", "2023")
+    ]
+    calls[0].add_done_callback(lambda _: answered.set())
+    first, *others = await asyncio.gather(*calls, return_exceptions=True)
+    assert "quota exhausted (HTTP 403)" in str(first)
+    assert waits[:3] == [GAP] * 3, "the others waited while the first was under way"
+    assert route.call_count == 1
+    assert [type(refused) for refused in others] == [RateLimitError] * 3
+    assert all("nothing was sent for GET" in str(refused) for refused in others)
+    refused_at = clock.now
+    replay_fixture("get_comtrade_releases", "calendar")
+    keyless = AsyncClient(config, auth=auth, sleep=clock.sleep)
+    await keyless.get_answer("/public/v1/getComtradeReleases", auth=None)
+    assert clock.now == refused_at, "no refused call took a turn"
 
 
 @pytest.mark.anyio
