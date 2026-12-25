@@ -799,7 +799,8 @@ def test_the_client_holds_the_second_request_of_a_pair_at_its_own_gap(
     slow_upstream: type[SlowUpstream], tmp_path: Path
 ) -> None:
     """The case of the live tests: the tariff-line preview leaves 3 s after the data preview's
-    slow answer ended, by the client's clock, and the run adds no wait of its own."""
+    slow answer ended, by the client's clock. That the run adds no wait of its own there is
+    ``test_each_request_waits_from_the_end_of_the_answer_before_it``'s to hold."""
     run = values.Run(tmp_path)
     run.send(values.REQUESTS[0])
     run.send(values.REQUESTS[1])
@@ -814,9 +815,11 @@ def test_the_run_waits_its_pace_after_an_answer(
     slow_upstream: type[SlowUpstream], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The second pair's tariff-line preview leaves ``PACE``, 3 s by the script's clock, after the
-    slow answer came back, whatever pace the client keeps of its own: the HTTP 429 "Rate limit is
-    exceeded. Try again in 1 seconds." came back 0.26 s after the answer before it
+    slow answer came back, whatever pace the client keeps of its own: its gap, as long between two
+    previews, is off here, so the wait is the run's. The HTTP 429 "Rate limit is exceeded. Try
+    again in 1 seconds." came back 0.26 s after the answer before it
     (``tests/fixtures/get/count_cl_code_h1_ch_2000_rate_limited.json``)."""
+    monkeypatch.setattr(_client, "answer_gap", _client.AnswerGap(0.0))
     monkeypatch.setattr(slow_upstream, "clock", values.now)
     run = values.Run(tmp_path)
     run.send(values.REQUESTS[2])
