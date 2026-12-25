@@ -8,11 +8,10 @@ recordings answer once it ran, until a next run replaces them. These are the fir
 of four operations, ``data/v1/getSUV``, ``data/v1/getTradeMatrix``, ``data/v1/getMBS`` and
 ``public/v1/getMBS`` (https://github.com/xippios/sdk-comtrade/issues/43):
 
-- 5 with the key, for rows: ``getSUV`` for the unit values of ``010121`` and ``090111`` in
+- 4 with the key, for rows: ``getSUV`` for the unit values of ``010121`` and ``090111`` in
   2022; ``getTradeMatrix`` for Switzerland's 2023 exports to the World, their total and the
-  ten one-digit codes, and ``data/v1/get`` in the classification ``TM`` for the same query,
-  for whether the two answer the same rows; and ``getMBS`` for the USA and Japan in 2022, in
-  its table ``T35`` and in ``T38``.
+  ten one-digit codes; and ``getMBS`` for the USA and Japan in 2022, in its table ``T35`` and
+  in ``T38``.
 - 3 without the key, on ``public/v1/getMBS``: the query of ``T35`` that the keyed operation
   is asked; June 2022 by ``period``, whose month the document words as ``YYYYMM`` while its
   example row holds ``202252``; and the year 2022 without ``series_type``, which this
@@ -22,6 +21,8 @@ of four operations, ``data/v1/getSUV``, ``data/v1/getTradeMatrix``, ``data/v1/ge
   its refusal: the flow ``RX`` on ``getSUV``, which lists ``M`` and ``X``, the classification
   ``HS`` on ``getTradeMatrix``, which lists ``TM`` alone, and ``getMBS`` without
   ``series_type``, which it requires.
+- 1 with the key, last: ``data/v1/get`` in the classification ``TM`` for the query of the
+  trade matrix, for whether the two answer the same rows.
 
 That is ``LIMIT``, 12 requests: ``KEYED``, 9, with the key, and ``KEYLESS``, 3, without it. A
 run that sends the key checks ``COMTRADE_API_KEY`` by name before it starts and never reads
@@ -53,6 +54,11 @@ again: a folder that holds a manifest is refused. An empty answer and a refusal 
 kept, and the run goes on, and so is an HTTP 403 that names no quota, such as the "User not
 allowed" that the spec gives ``getTradeMatrix`` for a free key not on its allow-list, and an
 HTTP 401 or 403 to a request sent without the key, which says that its operation needs one.
+A run that met no stop ends with ``sent 12 requests`` and returns 0, an HTTP 500 it went on
+after or a refusal among its answers, so the status of each is read from the manifest. An
+HTTP 401 to any request with the key ends the run, even where it means that one operation is
+closed to the key.
+
 Run from the repository root, with ``COMTRADE_API_KEY`` set::
 
     uv run python scripts/record_values.py --keep .local/record-values
@@ -155,11 +161,6 @@ REQUESTS: tuple[Request, ...] = (
         CH_EXPORTS_BY_SECTION, True,
         "whether the key reaches getTradeMatrix, and the shape of its rows", probes_500=True,
     ),
-    Request(
-        43, "get", "ch_exports_2023_by_section_cl_code_tm", f"/{GET}/C/A/TM",
-        CH_EXPORTS_BY_SECTION, True,
-        "whether data/v1/get answers in TM the rows that getTradeMatrix answers",
-    ),
     _get_mbs("2022_t35", T35, "whether the key reaches getMBS, and the rows of T35", keyed=True),
     _get_mbs("2022_t38", T38, "the rows of T38, the conversion factors", keyed=True),
     _get_mbs(
@@ -191,9 +192,16 @@ REQUESTS: tuple[Request, ...] = (
         "2022_no_series_type", NO_SERIES_TYPE,
         "how the keyed getMBS refuses a query without series_type, required there", keyed=True,
     ),
+    Request(
+        43, "get", "ch_exports_2023_by_section_cl_code_tm", f"/{GET}/C/A/TM",
+        CH_EXPORTS_BY_SECTION, True,
+        "whether data/v1/get answers in TM the rows that getTradeMatrix answers",
+    ),
 )  # fmt: skip
-"""Each request of a run, in its order: the rows of each operation first, so that a run which
-stops early has kept them, then the keyless ones, the month of unit values and the refusals."""
+"""Each request of a run, in its order: the rows of the four operations first, so that a run
+which stops early has kept them, then a month of unit values and the refusals. ``data/v1/get``
+comes last: it is compared with the trade matrix, no new wrapper needs it, and it alone probes
+no HTTP 500, so its own leaves no other request unsent."""
 
 LIMIT = 12
 """The most requests a run sends, each once: ``REQUESTS``."""
