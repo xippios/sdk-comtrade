@@ -95,7 +95,8 @@ tests/
                    host
   test_client.py   the pace of _client.py on a clock of the test's own, offline: the gap
                    after a slow answer, with the key and without, a retry's after a 429 and
-                   after a time-out, and that of calls made at once; tests/conftest.py
+                   after a time-out, that of calls made at once, and the refusal of a call
+                   that waits it out while the daily quota is spent; tests/conftest.py
                    switches the package's gap and backoff off in every offline test that is
                    not marked rate_limited
 docs/

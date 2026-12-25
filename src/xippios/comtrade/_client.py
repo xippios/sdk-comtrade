@@ -76,13 +76,15 @@ class AnswerGap:
     Core's limiter spaces the starts of requests alone, so a request after a slow answer could
     follow it closely and draw HTTP 429 (``docs/upstream/OBSERVED.md``, "A request 0.26 s after
     a slow answer draws HTTP 429"). ``observe`` dates the end of each answer, its body read,
-    and ``before_request`` waits, for a request without the key as for one with it. They are the
-    client's two hooks, composed with ``policy``'s below (sdk-core ADR-0037). Core's testing
+    and ``turn`` says how long a call still waits, one without the key as one with it. The
+    client's two hooks below call them beside ``policy``'s (sdk-core ADR-0037). Core's testing
     plugin does not switch this wait off in an offline test, so ``tests/conftest.py`` does.
 
     A call that passes takes its turn, so calls made at once pass ``seconds`` apart, and each
-    asks again once its wait is over, so an answer that ended meanwhile holds it back anew. The
-    lock guards the turn, since the sync facades and a server's loop share the one client.
+    asks again once its wait is over, so an answer that ended meanwhile holds it back anew. They
+    pass in no set order: the waiting calls wake together and the first to ask takes the turn,
+    so a call can be overtaken by one made after it, more than once. The lock guards the turn,
+    since the sync facades and a server's loop share the one client.
 
     Three requests it does not hold back from the end of the answer before them:
 
@@ -97,7 +99,7 @@ class AnswerGap:
     Args:
         seconds: The gap; 0.0 holds nothing back.
         clock: Monotonic time source in seconds, replaceable in tests.
-        sleep: Async sleep, replaceable in tests.
+        sleep: Async sleep for the wait, replaceable in tests.
     """
 
     def __init__(
@@ -108,22 +110,17 @@ class AnswerGap:
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self.seconds = seconds
+        self.sleep = sleep
         self._clock = clock
-        self._sleep = sleep
         self._last = -math.inf  # the end of the last answer, or a later turn
         self._lock = threading.Lock()
 
     def observe(self, response: httpx.Response) -> None:
-        """Date the end of ``response``, whatever its status: the ``ClientConfig.observe`` hook."""
+        """Date the end of ``response``, whatever its status."""
         with self._lock:
             self._last = self._clock()
 
-    async def before_request(self, request: httpx.Request) -> None:
-        """Wait out the gap, then take the turn: the ``ClientConfig.before_request`` hook."""
-        while (wait := self._turn()) > 0:
-            await self._sleep(wait)
-
-    def _turn(self) -> float:
+    def turn(self) -> float:
         """The seconds left of the gap, or 0.0 with the turn taken."""
         with self._lock:
             now = self._clock()
@@ -290,17 +287,22 @@ always comes from upstream. Only HTTP 200 answers are kept.
 
 
 async def _before_request(request: httpx.Request) -> None:
-    """``policy``'s hook, then ``answer_gap``'s.
+    """``policy``'s hook before each look at ``answer_gap``, until the call has its turn.
 
-    The policy comes first, since its pause can outlast the gap, and a call that it refuses
-    sends nothing and takes no turn.
+    The policy is asked again after each wait for the gap, since an answer that ended meanwhile
+    can say that the quota is spent. It comes before the look, since its pause can outlast the
+    gap, and a call that it refuses sends nothing and takes no turn. Core runs this hook once a
+    call, before its limiter waits, so neither a retry nor a call that the limiter holds back
+    beside one is asked again.
     """
     await policy.before_request(request)
-    await answer_gap.before_request(request)
+    while (wait := answer_gap.turn()) > 0:
+        await answer_gap.sleep(wait)
+        await policy.before_request(request)
 
 
 def _observe(response: httpx.Response) -> None:
-    """``answer_gap``'s hook, then ``policy``'s: the end is dated before the answer is read."""
+    """Date the answer's end for ``answer_gap``, then ``policy``'s hook, which reads it."""
     answer_gap.observe(response)
     policy.observe(response)
 
