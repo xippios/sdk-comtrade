@@ -1,22 +1,22 @@
-"""``scripts/record_values.py`` offline: its limit, its requests, what it keeps and its stops.
+"""``scripts/record_values.py`` offline: its requests, its waits, what it keeps and its stops.
 
-The script records what UN Comtrade answers where no recording shows it, each request once:
-now twelve, nine with the key and three without, on the four operations that no wrapper
-served before them, ``data/v1/getSUV``, ``data/v1/getTradeMatrix``, ``data/v1/getMBS`` and
-``public/v1/getMBS``, and on ``data/v1/get`` in the classification ``TM``, beside the trade
-matrix (https://github.com/xippios/sdk-comtrade/issues/43). These tests send nothing upstream:
-the run is answered from memory by recordings of this package, served at the requests each
-test chooses.
+The script records what UN Comtrade answers where no recording shows it, each request once: now
+ten, none with the key, the two previews ``public/v1/preview`` and ``public/v1/previewTariffline``
+one straight after the other in five pairs
+(https://github.com/xippios/sdk-comtrade/issues/138). These tests send nothing upstream: the run
+is answered from memory by recordings of this package, served at the requests each test chooses.
+Its time is a ``Clock`` shaped by hand here, which the run's own waits, the client's gap and each
+answer move on, so no such test sleeps. The two tests of the last section wait in earnest, against
+a server on this machine.
 """
 
 import dataclasses
 import importlib.util
 import json
-import re
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import ModuleType
@@ -25,16 +25,15 @@ from typing import Any, ClassVar
 import httpx
 import pytest
 import respx
-from xippios.core import AsyncClient, InvalidRequestError
+from xippios.core import AsyncClient
 from xippios.core.testing import FixtureResponse, fixture_path, load_fixture
 
-from xippios.comtrade import api
-from xippios.comtrade._client import API_KEY_ENV, BASE_URL, auth, config
+from xippios.comtrade import _client, api
+from xippios.comtrade._client import API_KEY_ENV, BASE_URL, RATE_LIMIT, auth, config
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "record_values.py"
 FIXTURES = ROOT / "tests" / "fixtures"
-APIDOCS = ROOT / "docs" / "upstream" / "apidocs"
 KEY_HEADER = "Ocp-Apim-Subscription-Key"
 PLACEHOLDER = "placeholder-for-fixture-replay"
 """The key that core's plugin pins for every offline test, whatever the shell holds."""
@@ -52,207 +51,109 @@ def load_script() -> ModuleType:
 
 values = load_script()
 
+GAP = 60 / RATE_LIMIT.per_minute
+"""The client's own gap after an answer, which ``tests/test_client.py`` holds at 1.5 s."""
+
+
+class Clock:
+    """The seconds of a test, in place of the script's ``time`` and of the client's clock, which
+    is ``time.monotonic``.
+
+    Attributes:
+        now: The time, which each wait and each answer moves on.
+        slept: The seconds that the run itself has slept, naps and all.
+        held: Each wait of the client's ``answer_gap``.
+    """
+
+    CLOCK_MONOTONIC_RAW = time.CLOCK_MONOTONIC_RAW
+
+    def __init__(self) -> None:
+        self.now = 100.0
+        self.slept = 0.0
+        self.held: list[float] = []
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def clock_gettime(self, clock: int) -> float:
+        assert clock == self.CLOCK_MONOTONIC_RAW
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.slept += seconds
+        self.now += seconds
+
+    async def hold(self, seconds: float) -> None:
+        self.held.append(seconds)
+        self.now += seconds
+
 
 @pytest.fixture(autouse=True)
-def _no_pace(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The run waits no pace after an answer in a test answered from memory; a test marked
-    ``rate_limited`` keeps it, as it keeps the client's own."""
+def clock(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Clock:
+    """The run's waits and the client's gap on one clock that the test holds, each as long as in
+    a run: ``tests/conftest.py`` switches the gap off in an offline test, and here it is on. A
+    test marked ``rate_limited`` keeps the time of the machine and the client as it stands."""
+    held = Clock()
     if "rate_limited" not in request.keywords:
-        monkeypatch.setattr(values, "PACE", 0.0, raising=False)
+        gap = _client.AnswerGap(GAP, clock=held.monotonic, sleep=held.hold)
+        monkeypatch.setattr(values, "time", held)
+        monkeypatch.setattr(_client, "answer_gap", gap)
+    return held
 
 
 # What a run sends, read from the code.
 
 
-def test_a_run_sends_at_most_12_requests_9_of_them_with_the_key() -> None:
-    """Twelve recordings, each sent once by core's ``send_once``: 12 attempts at most, 9 of
-    them with the key and the 3 of the Public product without it."""
+def test_a_run_sends_10_requests_none_of_them_with_the_key() -> None:
+    """Ten recordings, each sent once by core's ``send_once``: 10 attempts at most, all of them
+    of the Public product and without the key."""
     requests = values.REQUESTS
-    assert values.LIMIT == len(requests) == 12
-    assert values.KEYED == sum(request.keyed for request in requests) == 9
-    assert values.KEYLESS == sum(not request.keyed for request in requests) == 3
-    assert [request.keyed for request in requests] == [
-        not request.path.startswith("/public/v1/") for request in requests
-    ]
-    assert {request.issue for request in requests} == {43}
+    assert values.LIMIT == len(requests) == 10
+    assert values.KEYED == sum(request.keyed for request in requests) == 0
+    assert values.KEYLESS == sum(not request.keyed for request in requests) == 10
+    assert all(request.path.startswith("/public/v1/preview") for request in requests)
+    assert {request.issue for request in requests} == {138}
 
 
-HORSES_AND_COFFEE = {"period": "2022", "cmdCode": "010121,090111"}
-"""The unit values of 2022 for ``010121``, the product of the document's example row, and
-``090111``, coffee, in both flows, since ``getSUV`` takes no reporter."""
-
-CH_EXPORTS_BY_SECTION = {
-    "reporterCode": "757", "period": "2023", "partnerCode": "0",
-    "cmdCode": "TOTAL,0,1,2,3,4,5,6,7,8,9", "flowCode": "X",
-}  # fmt: skip
-"""Switzerland's 2023 exports to the World, whose ``TOTAL`` counts 1 in ``TM``
-(``tests/fixtures/get/count_cl_code_tm.json``), with the ten one-digit codes beside it."""
-
-US_AND_JP_2022 = {"year": "2022", "country_code": "842,392"}
-"""The USA, the area of the document's example row, and Japan, in 2022."""
+PREVIEW = "/public/v1/preview/C/A/HS"
+PREVIEW_TARIFFLINE = "/public/v1/previewTariffline/C/A/HS"
 
 
-def test_the_run_asks_for_the_four_operations_first_and_for_the_comparison_last() -> None:
-    """The rows of each of the four operations, ``getMBS`` in both its tables with the key and
-    then three ways without it, a month of unit values, a refusal of each keyed operation and,
-    last, ``data/v1/get`` in ``TM``, which is compared with the trade matrix and which no new
-    wrapper needs: so a run that stops early has kept the rows."""
-    asked = [(request.path, request.params) for request in values.REQUESTS]
+def test_the_run_asks_each_preview_straight_after_the_other_and_after_itself() -> None:
+    """Five pairs, the case of the live tests first: the data preview and then the tariff-line
+    preview at the client's own gap, the same at ``PACE``, the two in the other order and each of
+    the two after itself. The first request of each pair waits out ``WINDOW``."""
+    asked = [(request.path, request.params["period"], request.after) for request in values.REQUESTS]
     assert asked == [
-        ("/data/v1/getSUV/C/A/HS", HORSES_AND_COFFEE),
-        ("/data/v1/getTradeMatrix/C/A/TM", CH_EXPORTS_BY_SECTION),
-        ("/data/v1/getMBS", {"series_type": "T35.A.V.$", **US_AND_JP_2022}),
-        ("/data/v1/getMBS", {"series_type": "T38.A.CF.", **US_AND_JP_2022}),
-        ("/public/v1/getMBS", {"series_type": "T35.A.V.$", **US_AND_JP_2022}),
-        (
-            "/public/v1/getMBS",
-            {"series_type": "T35.M.V.$", "country_code": "842,392", "period": "202206"},
-        ),
-        ("/public/v1/getMBS", {**US_AND_JP_2022, "period_type": "A"}),
-        ("/data/v1/getSUV/C/M/HS", {**HORSES_AND_COFFEE, "period": "202206"}),
-        ("/data/v1/getSUV/C/A/HS", {**HORSES_AND_COFFEE, "flowCode": "RX"}),
-        ("/data/v1/getTradeMatrix/C/A/HS", {**CH_EXPORTS_BY_SECTION, "cmdCode": "TOTAL"}),
-        ("/data/v1/getMBS", {**US_AND_JP_2022, "period_type": "A"}),
-        ("/data/v1/get/C/A/TM", CH_EXPORTS_BY_SECTION),
+        (PREVIEW, "2022", "window"),
+        (PREVIEW_TARIFFLINE, "2022", "gap"),
+        (PREVIEW, "2021", "window"),
+        (PREVIEW_TARIFFLINE, "2021", "pace"),
+        (PREVIEW_TARIFFLINE, "2020", "window"),
+        (PREVIEW, "2020", "gap"),
+        (PREVIEW, "2019", "window"),
+        (PREVIEW, "2018", "gap"),
+        (PREVIEW_TARIFFLINE, "2019", "window"),
+        (PREVIEW_TARIFFLINE, "2018", "gap"),
     ]
     assert [(request.wrapper, request.case) for request in values.REQUESTS] == [
-        ("get_suv", "horses_and_coffee_2022"),
-        ("get_trade_matrix", "ch_exports_2023_by_section"),
-        ("get_mbs", "us_and_jp_2022_t35"),
-        ("get_mbs", "us_and_jp_2022_t38"),
-        ("public_get_mbs", "us_and_jp_2022_t35"),
-        ("public_get_mbs", "us_and_jp_202206_t35"),
-        ("public_get_mbs", "us_and_jp_2022_no_series_type"),
-        ("get_suv", "horses_and_coffee_202206"),
-        ("get_suv", "horses_and_coffee_2022_flow_code_rx"),
-        ("get_trade_matrix", "ch_exports_2023_cl_code_hs"),
-        ("get_mbs", "us_and_jp_2022_no_series_type"),
-        ("get", "ch_exports_2023_by_section_cl_code_tm"),
+        ("preview", "ch_exports_2022"),
+        ("preview_tariffline", "ch_coffee_imports_from_brazil_2022_after_preview"),
+        ("preview", "ch_exports_2021"),
+        ("preview_tariffline", "ch_coffee_imports_from_brazil_2021_after_preview_at_pace"),
+        ("preview_tariffline", "ch_coffee_imports_from_brazil_2020"),
+        ("preview", "ch_exports_2020_after_preview_tariffline"),
+        ("preview", "ch_exports_2019"),
+        ("preview", "ch_exports_2018_after_preview"),
+        ("preview_tariffline", "ch_coffee_imports_from_brazil_2019"),
+        ("preview_tariffline", "ch_coffee_imports_from_brazil_2018_after_preview_tariffline"),
     ]
 
 
-def documented(request: Any) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
-    """The parameters that the OpenAPI document of ``request``'s product gives its operation,
-    by name in the document's order, and the values that the request's path gives them."""
-    product, version, name, *codes = request.path.strip("/").split("/")
-    assert version == "v1"
-    document = json.loads(
-        (APIDOCS / {"data": "comtrade.json", "public": "public.json"}[product]).read_text("utf-8")
-    )
-    [(template, methods)] = [
-        (template, methods)
-        for template, methods in document["paths"].items()
-        if template.strip("/").split("/")[0] == name
-    ]
-    named = [part.strip("{}") for part in template.strip("/").split("/")[1:]]
-    parameters = {item["name"]: item for item in methods["get"]["parameters"]}
-    return parameters, dict(zip(named, codes, strict=True))
-
-
-def departures(request: Any) -> list[str]:
-    """Each parameter at which ``request`` departs from its operation's document: a required
-    one it leaves out, or one with a value outside the list that its ``enum`` or its
-    description gives."""
-    parameters, in_path = documented(request)
-    sent = {**in_path, **request.params}
-    found = []
-    for name, parameter in parameters.items():
-        listed = parameter["schema"].get("enum")
-        words = re.search(r"Allowed values \([a-z-]+\): ([A-Z, ]+)\.", parameter["description"])
-        if words is not None:
-            listed = words.group(1).split(", ")
-        if (name not in sent and parameter.get("required")) or (
-            name in sent and listed is not None and sent[name] not in listed
-        ):
-            found.append(name)
-    return found
-
-
-def test_each_request_is_its_documents_but_for_the_refusals_it_asks() -> None:
-    """No wrapper of the four operations exists before their recordings, so each request takes
-    its path and its parameters' names from the operation's OpenAPI document, in the document's
-    order. Three depart from it, at one parameter each, one for each keyed operation: the flow
-    ``RX``, which ``getSUV`` does not list, the classification ``HS`` where ``getTradeMatrix``
-    lists ``TM`` alone, and ``getMBS`` without ``series_type``, which the keyed operation alone
-    requires."""
-    for request in values.REQUESTS:
-        parameters, in_path = documented(request)
-        query = [name for name in parameters if name not in in_path]
-        assert list(request.params) == [name for name in query if name in request.params], (
-            request.case
-        )
-    found = {
-        (request.wrapper, request.case): departures(request)
-        for request in values.REQUESTS
-        if departures(request)
-    }
-    assert found == {
-        ("get_suv", "horses_and_coffee_2022_flow_code_rx"): ["flowCode"],
-        ("get_trade_matrix", "ch_exports_2023_cl_code_hs"): ["clCode"],
-        ("get_mbs", "us_and_jp_2022_no_series_type"): ["series_type"],
-    }
-
-
-def test_each_request_is_narrow_and_asks_for_json() -> None:
-    """None of the four operations documents ``maxRecords``, and CI refuses a recording over
-    256 KiB, so each request names one year or month and its products or its areas, two of
-    either or the eleven codes of one exporter. ``format`` stays out
-    (https://github.com/xippios/sdk-comtrade/issues/45)."""
-    for request in values.REQUESTS:
-        params = request.params
-        [time_asked] = [params[name] for name in ("year", "period") if name in params]
-        assert re.fullmatch(r"\d{4}|\d{6}", time_asked), request.case
-        if "getMBS" in request.path:
-            assert params["country_code"] == "842,392", request.case
-        else:
-            assert len(params["cmdCode"].split(",")) <= 11, request.case
-        assert not {"maxRecords", "format"} & set(params), request.case
-
-
-def test_two_operations_are_compared_on_one_query() -> None:
-    """The trade matrix and ``data/v1/get`` in ``TM`` are asked one query, and the two
-    ``getMBS`` one query with ``series_type`` and one without it, so that their answers show
-    whether they hold the same rows."""
-    asked = {(request.wrapper, request.case): request for request in values.REQUESTS}
-    matrix = asked["get_trade_matrix", "ch_exports_2023_by_section"]
-    final = asked["get", "ch_exports_2023_by_section_cl_code_tm"]
-    assert matrix.params == final.params
-    assert matrix.path.removeprefix("/data/v1/getTradeMatrix") == final.path.removeprefix(
-        "/data/v1/get"
-    )
-    for case in ("us_and_jp_2022_t35", "us_and_jp_2022_no_series_type"):
-        keyed, keyless = asked["get_mbs", case], asked["public_get_mbs", case]
-        assert keyed.params == keyless.params
-        assert (keyed.keyed, keyless.keyed) == (True, False)
-
-
-@pytest.mark.anyio
-async def test_the_request_in_tm_is_what_the_wrapper_of_get_sends(
-    respx_mock: respx.MockRouter,
-) -> None:
-    """``data/v1/get`` has a wrapper, and the request in ``TM`` is the one it sends, path and
-    query in its order and with the key: so its recording answers the replays of ``get_data``.
-
-    NOT RECORDED: the request is answered with an HTTP 400 in the spec's ``ErrorResponse``
-    shape, which ``classify`` raises before a payload is read; the test asserts only what was
-    sent (conventions §10, kind 2).
-    """
-    route = respx_mock.get(url__startswith=BASE_URL).mock(
-        return_value=httpx.Response(400, json={"error": "an input of the test", "details": None})
-    )
-    with pytest.raises(InvalidRequestError, match="an input of the test"):
-        await api.get(
-            "C", "A", "TM", reporter_code="757", period="2023", partner_code="0",
-            cmd_code="TOTAL,0,1,2,3,4,5,6,7,8,9", flow_code="X",
-        )  # fmt: skip
-    [request] = [request for request in values.REQUESTS if request.wrapper == "get"]
-    sent = route.calls.last.request
-    assert (sent.url.path, sent.url.params.multi_items()) == (
-        request.path,
-        list(request.params.items()),
-    )
-    assert sent.headers.get(KEY_HEADER) == PLACEHOLDER
-    assert request.keyed
+def test_each_wait_is_longer_than_the_one_before_it() -> None:
+    """``PACE`` is longer than the client's gap, so that its pair asks another question, and
+    ``WINDOW`` longer than a minute, so that no pair spends what the next one draws on."""
+    assert (GAP, values.PACE, values.WINDOW) == (1.5, 3.0, 90.0)
 
 
 Sent = tuple[str, tuple[tuple[str, str], ...]]
@@ -263,6 +164,63 @@ def sent_by(path: Path) -> Sent:
     """The path and query of the request that the recording at ``path`` sent."""
     url = httpx.URL(json.loads(path.read_text("utf-8"))["request"]["url"])
     return url.path, tuple(sorted(url.params.multi_items()))
+
+
+PREVIEWS: dict[str, tuple[Callable[..., Awaitable[Any]], dict[str, str], str]] = {
+    "preview": (
+        api.preview,
+        {"partner_code": "0", "cmd_code": "TOTAL", "flow_code": "X"},
+        "ch_exports_2023",
+    ),
+    "preview_tariffline": (
+        api.preview_tariffline,
+        {"partner_code": "76", "cmd_code": "090111", "flow_code": "M"},
+        "ch_coffee_imports_from_brazil_2023",
+    ),
+}
+"""Each preview's wrapper, its live test's query beside Switzerland and the year, and the
+recording of that query in 2023."""
+
+
+def recorded(wrapper: str, case: str) -> FixtureResponse:
+    """One recorded answer of this package."""
+    return load_fixture(fixture_path(FIXTURES, wrapper, case)).response
+
+
+@pytest.mark.anyio
+async def test_each_request_is_what_its_wrapper_sends_in_a_year_of_its_own(
+    respx_mock: respx.MockRouter,
+) -> None:
+    """Each request is the one that its preview's wrapper sends, path and query in its order and
+    without the key: the query of the preview's live test, which its recording of 2023 holds, in
+    another year. So it is as narrow, one period and one product code, and names no ``format``
+    (https://github.com/xippios/sdk-comtrade/issues/45).
+
+    NOT RECORDED at these years: each request is answered with its preview's recorded answer of
+    2023; the test asserts only what was sent (conventions §10, kind 3).
+    """
+    for request in values.REQUESTS:
+        wrapper, query, case = PREVIEWS[request.wrapper]
+        answer = recorded(request.wrapper, case)
+        route = respx_mock.get(f"{BASE_URL}{request.path}").mock(
+            return_value=httpx.Response(
+                answer.status, headers=answer.headers, content=answer.content
+            )
+        )
+        year = request.params["period"]
+        await wrapper("C", "A", "HS", reporter_code="757", period=year, **query)
+        sent = route.calls.last.request
+        assert (sent.url.path, sent.url.params.multi_items()) == (
+            request.path,
+            list(request.params.items()),
+        )
+        assert KEY_HEADER not in sent.headers
+        assert not request.keyed
+        in_2023 = {**request.params, "period": "2023"}
+        assert sent_by(fixture_path(FIXTURES, request.wrapper, case)) == (
+            request.path,
+            tuple(sorted(in_2023.items())),
+        )
 
 
 def recorded_requests(besides: set[Path]) -> set[Sent]:
@@ -301,18 +259,15 @@ def test_no_request_asks_again_what_a_recording_answers() -> None:
 
 def test_a_request_that_probes_http_500_goes_on_after_it_alone() -> None:
     """``Request.probes_500`` lets a run go on after an HTTP 500 and after no other server
-    error; a request that does not probe it stops there. Each request of the four operations,
-    asked here for the first time, probes it. The one of ``data/v1/get``, whose count of
-    ``TOTAL`` in ``TM`` is recorded, does not, and it is the run's last, so that its HTTP 500
-    leaves no other request unsent.
+    error; a request that does not probe it stops there. None of this run's probes it, since both
+    previews answered their live tests' queries and a server error says nothing of the pace.
 
     Each bodiless response, the 500 and the 503 handed to the run's check alone, is an input
     of the test, not an answer from UN Comtrade.
     """
-    [plain] = [request for request in values.REQUESTS if not request.probes_500]
-    assert plain.path == "/data/v1/get/C/A/TM"
-    assert plain is values.REQUESTS[-1]
-    probe = values.REQUESTS[0]
+    assert not any(request.probes_500 for request in values.REQUESTS)
+    plain = values.REQUESTS[0]
+    probe = dataclasses.replace(plain, probes_500=True)
     assert values.ends_the_run(probe, httpx.Response(500)) is None
     assert values.ends_the_run(plain, httpx.Response(500)) == (
         "HTTP 500, a server error that this request does not probe"
@@ -325,14 +280,9 @@ def test_a_request_that_probes_http_500_goes_on_after_it_alone() -> None:
 # The run, answered from memory.
 
 
-def recorded(wrapper: str, case: str) -> FixtureResponse:
-    """One recorded answer of this package."""
-    return load_fixture(fixture_path(FIXTURES, wrapper, case)).response
-
-
-ANSWER = recorded("get_world_share", "ch_2023")
-"""The answer each request is served with: the recorded keyless answer of Switzerland's 2023
-world share, one row."""
+TOOK = 0.25
+"""The seconds each answer from memory takes, so that a wait counted from the start of a request
+would differ from one counted from the end of its answer."""
 
 Answer = FixtureResponse | httpx.Response | Exception
 
@@ -340,27 +290,50 @@ Answer = FixtureResponse | httpx.Response | Exception
 class Upstream:
     """UN Comtrade answered from memory, every request it received in order.
 
-    NOT RECORDED at these queries: each request is answered with the recorded keyless
-    answer of the Public product's ``getWorldShare`` for Switzerland's 2023; a test asserts
-    only what was sent and what the run keeps of it, never what UN Comtrade answers to these
-    queries (conventions §10, kind 3).
+    NOT RECORDED at these queries: each request is answered with its preview's recorded answer of
+    2023; a test asserts only what was sent and what the run keeps of it, never what UN Comtrade
+    answers to these queries (conventions §10, kind 3).
+
+    Attributes:
+        sent: Each request as it was received.
+        arrived: When each arrived, on the test's clock.
+        answered: When each was answered, ``TOOK`` later.
+        answers: The answer to a request that a test chooses, by its number in the run.
     """
 
-    def __init__(self, router: respx.MockRouter) -> None:
+    def __init__(self, router: respx.MockRouter, clock: Clock) -> None:
+        self.clock = clock
         self.sent: list[httpx.Request] = []
-        self.answers: dict[str, Answer] = {}
+        self.arrived: list[float] = []
+        self.answered: list[float] = []
+        self.answers: dict[int, Answer] = {}
         router.get(url__startswith=BASE_URL).mock(side_effect=self.answer)
 
     def answer(self, request: httpx.Request) -> httpx.Response:
-        """The answer to ``request``, by the case it is (conventions §10, kind 3)."""
+        """The answer to ``request``, by its number in the run (conventions §10, kind 3)."""
         self.sent.append(request)
-        case = case_of(request)
-        chosen = self.answers.get(f"{case.wrapper}/{case.case}") or ANSWER
+        self.arrived.append(self.clock.now)
+        self.clock.now += TOOK
+        self.answered.append(self.clock.now)
+        wrapper = case_of(request).wrapper
+        chosen = self.answers.get(len(self.sent)) or recorded(wrapper, PREVIEWS[wrapper][2])
         if isinstance(chosen, Exception):
             raise chosen
         if isinstance(chosen, httpx.Response):
             return chosen
         return httpx.Response(chosen.status, headers=chosen.headers, content=chosen.content)
+
+    @property
+    def waits(self) -> list[float]:
+        """The seconds from the end of each answer to the request after it."""
+        return [
+            arrived - answered
+            for answered, arrived in zip(self.answered[:-1], self.arrived[1:], strict=True)
+        ]
+
+
+WAITS = [1.5, 90.0, 3.0, 90.0, 1.5, 90.0, 1.5, 90.0, 1.5]
+"""The seconds before each request but the first, from the end of the answer before it."""
 
 
 def case_of(request: httpx.Request) -> Any:
@@ -375,9 +348,9 @@ def case_of(request: httpx.Request) -> Any:
 
 
 @pytest.fixture
-def upstream(respx_mock: respx.MockRouter) -> Upstream:
+def upstream(respx_mock: respx.MockRouter, clock: Clock) -> Upstream:
     """UN Comtrade answered from memory by this package's recordings (conventions §10, kind 3)."""
-    return Upstream(respx_mock)
+    return Upstream(respx_mock, clock)
 
 
 def manifest(folder: Path) -> list[list[str]]:
@@ -389,42 +362,126 @@ def kept(folder: Path, number: int) -> Path:
     return fixture_path(folder, request.wrapper, request.case)
 
 
+def change(monkeypatch: pytest.MonkeyPatch, number: int, **changed: Any) -> None:
+    """A run whose ``number``-th request is ``changed``, sent with the key say: the run's rules
+    hold for a request with the key too, and this run has none."""
+    planned = list(values.REQUESTS)
+    planned[number - 1] = dataclasses.replace(planned[number - 1], **changed)
+    monkeypatch.setattr(values, "REQUESTS", tuple(planned))
+
+
 def test_a_run_sends_each_request_once_and_keeps_each_answer(
     upstream: Upstream, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The whole run: 12 requests in their order, each once, the key with the 9 of the
-    Comtrade product and none with the 3 of the Public one, and each answer kept as its
-    fixture with its line in the manifest."""
+    """The whole run: 10 requests in their order, each once and none with the key, and each
+    answer kept as its fixture with its line in the manifest."""
     assert values.main(["--keep", str(tmp_path)]) == 0
     assert len(upstream.sent) == values.LIMIT
     assert [case_of(request) for request in upstream.sent] == list(values.REQUESTS)
     for request, sent in zip(values.REQUESTS, upstream.sent, strict=True):
-        assert sent.headers.get(KEY_HEADER) == (PLACEHOLDER if request.keyed else None)
+        assert KEY_HEADER not in sent.headers
         fixture = load_fixture(fixture_path(tmp_path, request.wrapper, request.case))
         assert fixture.request.url == str(sent.url)
-        assert KEY_HEADER.lower() not in {name.lower() for name, _ in fixture.response.headers}
     rows = manifest(tmp_path)
-    assert [row[0] for row in rows] == [str(number) for number in range(1, 13)]
+    assert [row[0] for row in rows] == [str(number) for number in range(1, 11)]
     assert rows[0][1:9] == [
-        "#43",
-        "get_suv/horses_and_coffee_2022.json",
-        "key",
+        "#138",
+        "preview/ch_exports_2022.json",
+        "no key",
         "200",
         "application/json; charset=utf-8",
-        str(len(ANSWER.content)),
+        str(len(recorded("preview", "ch_exports_2023").content)),
         "1",
         "1",
     ]
-    assert rows[4][1:4] == ["#43", "public_get_mbs/us_and_jp_2022_t35.json", "no key"]
+    assert rows[1][2] == "preview_tariffline/ch_coffee_imports_from_brazil_2022_after_preview.json"
+    assert rows[1][7:9] == ["47", "47"]
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == (
-        "sending at most 12 requests to https://comtradeapi.un.org through xippios-comtrade's "
-        "client, each once: 9 with the key, 3 without; 12 attempts at most"
+        "sending at most 10 requests to https://comtradeapi.un.org through xippios-comtrade's "
+        "client, each once: 0 with the key, 10 without; 10 attempts at most"
     )
-    assert lines[1].startswith(
-        "1/12 #43 get_suv/horses_and_coffee_2022: HTTP 200, count 1, 1 rows, "
-    )
-    assert lines[-1] == "sent 12 requests, 9 with the key"
+    assert lines[1].startswith("1/10 #138 preview/ch_exports_2022: HTTP 200, count 1, 1 rows, ")
+    assert lines[1].endswith(" bytes")
+    assert lines[2].endswith(" bytes, 1.750 s after the answer before it")
+    assert lines[-1] == "sent 10 requests, 0 with the key"
+
+
+def test_each_request_waits_from_the_end_of_the_answer_before_it(
+    upstream: Upstream, clock: Clock, tmp_path: Path
+) -> None:
+    """The second request of a pair goes 1.5 s after the end of the first one's answer, held by
+    the client's own gap alone, since ``send_once`` passes the client's hooks, and in the second
+    pair ``PACE`` after it. A pair begins ``WINDOW`` after the answer before it. The first request
+    of the run waits for nothing."""
+    assert values.main(["--keep", str(tmp_path)]) == 0
+    assert upstream.arrived[0] == 100.0
+    assert upstream.waits == WAITS
+    assert clock.slept == 4 * values.WINDOW + values.PACE
+    assert clock.held == [GAP] * 4
+
+
+def test_the_manifest_gives_each_wait_and_the_time_between_two_answers(
+    upstream: Upstream, tmp_path: Path
+) -> None:
+    """A row ends with the wait that its request kept and the seconds from the end of the answer
+    before it to the end of its own, by the script's ``now``: ``recorded_at`` is read from the
+    machine's date, which a correction can move between two answers."""
+    assert values.main(["--keep", str(tmp_path)]) == 0
+    rows = manifest(tmp_path)
+    assert {len(row) for row in rows} == {12}
+    assert [row[10] for row in rows] == ["-", *map(str, WAITS)]
+    assert [row[11] for row in rows] == ["-", *(f"{wait + TOOK:.3f}" for wait in WAITS)]
+
+
+@pytest.mark.rate_limited
+def test_the_run_reads_the_clock_that_nothing_adjusts() -> None:
+    """``time.monotonic`` runs slow or fast while the machine corrects its date, so a pace read
+    from it would be another one on the next machine. Marked ``rate_limited``, which keeps the
+    script's own clock."""
+    before = time.clock_gettime(time.CLOCK_MONOTONIC_RAW)
+    read = values.now()
+    assert before <= read <= time.clock_gettime(time.CLOCK_MONOTONIC_RAW)
+
+
+def rate_limited() -> FixtureResponse:
+    """The gateway's recorded HTTP 429, of ``data/v1/get``, served at another request
+    (conventions §10, kind 3)."""
+    return recorded("get", "count_rate_limited")
+
+
+@pytest.mark.parametrize("number", range(1, 11))
+def test_a_429_without_the_key_is_kept_and_the_run_goes_on(
+    number: int, upstream: Upstream, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The refusal that a pair asks for is its answer: kept whole, its ``Retry-After`` and its
+    body with it, sent no second time, and every request after it goes at its own wait."""
+    refusal = rate_limited()
+    upstream.answers = {number: refusal}
+    assert values.main(["--keep", str(tmp_path)]) == 0
+    assert [case_of(sent) for sent in upstream.sent] == list(values.REQUESTS)
+    assert upstream.waits == WAITS
+    assert [row[4] for row in manifest(tmp_path)] == [
+        "429" if position == number else "200" for position in range(1, 11)
+    ]
+    response = load_fixture(kept(tmp_path, number)).response
+    assert (response.status, response.content) == (429, refusal.content)
+    assert response.headers == refusal.headers
+    assert dict(response.headers)["retry-after"] == "1"
+    lines = capsys.readouterr().out.splitlines()
+    assert ": HTTP 429, " in lines[number]
+    assert ": Rate limit is exceeded. Try again in 1 seconds." in lines[number]
+    assert lines[-1] == "sent 10 requests, 0 with the key"
+
+
+def test_a_run_refused_at_every_request_sends_no_more_than_its_ten(
+    upstream: Upstream, tmp_path: Path
+) -> None:
+    """Ten refusals are ten answers: none is sent again, whatever the client's retry policy."""
+    upstream.answers = dict.fromkeys(range(1, 11), rate_limited())
+    assert values.main(["--keep", str(tmp_path)]) == 0
+    assert len(upstream.sent) == values.LIMIT
+    assert [row[4] for row in manifest(tmp_path)] == ["429"] * 10
 
 
 def test_an_empty_answer_and_a_refusal_are_kept_and_the_run_goes_on(
@@ -438,56 +495,44 @@ def test_an_empty_answer_and_a_refusal_are_kept_and_the_run_goes_on(
     queries (conventions §10, kind 3).
     """
     refusal = recorded("get_world_share", "period_malformed")
-    upstream.answers = {
-        "get_suv/horses_and_coffee_2022_flow_code_rx": refusal,
-        "get_mbs/us_and_jp_2022_t38": recorded("get_world_share", "ch_1900_empty"),
-    }
+    upstream.answers = {4: recorded("get_world_share", "ch_1900_empty"), 9: refusal}
     assert values.main(["--keep", str(tmp_path)]) == 0
     assert len(upstream.sent) == values.LIMIT
-    rows = {row[2]: row for row in manifest(tmp_path)}
-    refused = rows["get_suv/horses_and_coffee_2022_flow_code_rx.json"]
-    assert (refused[4], refused[5], refused[7], refused[8]) == ("400", "-", "-", "-")
-    empty = rows["get_mbs/us_and_jp_2022_t38.json"]
-    assert (empty[4], empty[7], empty[8]) == ("200", "0", "0")
+    rows = manifest(tmp_path)
+    assert (rows[8][4], rows[8][5], rows[8][7], rows[8][8]) == ("400", "-", "-", "-")
+    assert (rows[3][4], rows[3][7], rows[3][8]) == ("200", "0", "0")
     fixture = load_fixture(kept(tmp_path, 9))
     assert fixture.response.status == 400
     assert json.loads(fixture.response.body or "")["error"] == "Invalid parameter value"
     out = capsys.readouterr().out
     assert (
-        "9/12 #43 get_suv/horses_and_coffee_2022_flow_code_rx: HTTP 400, "
-        f"{len(refusal.content):,} bytes: Invalid parameter value (The field period is invalid)\n"
+        "9/10 #138 preview_tariffline/ch_coffee_imports_from_brazil_2019: HTTP 400, "
+        f"{len(refusal.content):,} bytes, 90.250 s after the answer before it: "
+        "Invalid parameter value (The field period is invalid)\n"
     ) in out
-    assert "12/12 #43 get/ch_exports_2023_by_section_cl_code_tm: HTTP 200, count 1, " in out
+    assert "\n10/10 #138 preview_tariffline/" in out
 
 
-@pytest.mark.parametrize("number", range(1, 13))
-def test_an_http_500_to_any_request_is_kept_and_leaves_no_other_unsent(
-    number: int, upstream: Upstream, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+def test_an_http_500_that_a_request_probes_is_kept_and_the_run_goes_on(
+    upstream: Upstream,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """An operation never recorded can answer HTTP 500 while the others answer, as
-    ``data/v1/get`` does in ``H6``: it is an answer the run keeps, sends no second time and
-    goes on after. The run then returns 0, so its status is read from its row of the manifest.
-    The last request, ``data/v1/get`` in ``TM``, probes none: its HTTP 500 is kept too and
-    ends a run that has sent every other.
+    """The HTTP 500 to a request that probes it is an answer the run keeps, sends no second time
+    and goes on after. The run then returns 0, so its status is read from its row of the manifest.
 
-    NOT RECORDED at these queries: the HTTP 500 is the recording of ``data/v1/get``'s count in
-    ``H6``, served at each request of the run in turn (conventions §10, kind 3).
+    NOT RECORDED at this query: the HTTP 500 is the recording of ``data/v1/get``'s count in
+    ``H6`` (conventions §10, kind 3).
     """
-    request = values.REQUESTS[number - 1]
-    upstream.answers = {f"{request.wrapper}/{request.case}": recorded("get", "count_cl_code_h6")}
-    ends = number == values.LIMIT
-    assert values.main(["--keep", str(tmp_path)]) == (1 if ends else 0)
-    assert [case_of(sent) for sent in upstream.sent] == list(values.REQUESTS)
-    assert [row[4] for row in manifest(tmp_path)] == [
-        "500" if position == number else "200" for position in range(1, 13)
-    ]
+    number = 3
+    change(monkeypatch, number, probes_500=True)
+    upstream.answers = {number: recorded("get", "count_cl_code_h6")}
+    assert values.main(["--keep", str(tmp_path)]) == 0
+    assert len(upstream.sent) == values.LIMIT
+    assert manifest(tmp_path)[number - 1][4] == "500"
     assert load_fixture(kept(tmp_path, number)).response.status == 500
-    assert capsys.readouterr().out.splitlines()[-1] == (
-        "stopped after 12 requests, 9 with the key: Stop: HTTP 500, a server error that this "
-        "request does not probe"
-        if ends
-        else "sent 12 requests, 9 with the key"
-    )
+    assert capsys.readouterr().out.splitlines()[-1] == "sent 10 requests, 0 with the key"
 
 
 def unauthorized() -> FixtureResponse:
@@ -504,23 +549,25 @@ def not_allowed() -> httpx.Response:
 
 
 def test_a_403_that_names_no_quota_is_kept_and_the_run_goes_on(
-    upstream: Upstream, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    upstream: Upstream,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """An HTTP 403 "User not allowed" to the key, which the spec gives ``getTradeMatrix`` for a
-    free key off its allow-list, says that the key does not reach the operation: an answer the
-    run records once and goes on after (https://github.com/xippios/sdk-comtrade/issues/43)."""
-    number = 2  # the trade matrix
-    request = values.REQUESTS[number - 1]
-    upstream.answers = {f"{request.wrapper}/{request.case}": not_allowed()}
+    """An HTTP 403 "User not allowed" to the key says that the key does not reach the operation:
+    an answer the run records once and goes on after
+    (https://github.com/xippios/sdk-comtrade/issues/43)."""
+    number = 2
+    change(monkeypatch, number, keyed=True)
+    upstream.answers = {number: not_allowed()}
     assert values.main(["--keep", str(tmp_path)]) == 0
     assert len(upstream.sent) == values.LIMIT
-    assert manifest(tmp_path)[number - 1][4] == "403"
+    assert upstream.sent[number - 1].headers[KEY_HEADER] == PLACEHOLDER
+    assert manifest(tmp_path)[number - 1][3:5] == ["key", "403"]
     lines = capsys.readouterr().out.splitlines()
-    assert lines[number].startswith(
-        "2/12 #43 get_trade_matrix/ch_exports_2023_by_section: HTTP 403, "
-    )
-    assert lines[number].endswith(" bytes: User not allowed")
-    assert lines[-1] == "sent 12 requests, 9 with the key"
+    assert ": HTTP 403, " in lines[number]
+    assert lines[number].endswith(": User not allowed")
+    assert lines[-1] == "sent 10 requests, 1 with the key"
 
 
 def quota_spent() -> httpx.Response:
@@ -536,44 +583,55 @@ def quota_spent() -> httpx.Response:
 
 
 def server_error() -> httpx.Response:
-    """NOT RECORDED: the recorded answer of Switzerland's 2023 world share served at HTTP 503,
-    a form upstream was not seen to send for it (conventions §10, kind 4), at another request
-    than its recording's, as ``Upstream`` serves it (kind 3)."""
-    return httpx.Response(503, headers=ANSWER.headers, content=ANSWER.content)
+    """NOT RECORDED: the data preview's recorded answer of 2023 served at HTTP 503, a form
+    upstream was not seen to send for it (conventions §10, kind 4), at another request than its
+    recording's, as ``Upstream`` serves it (kind 3)."""
+    answer = recorded("preview", "ch_exports_2023")
+    return httpx.Response(503, headers=answer.headers, content=answer.content)
 
 
 STOPS: dict[str, tuple[Callable[[], Answer], str]] = {
-    "429": (
-        lambda: recorded("get", "count_rate_limited"),
-        "HTTP 429, upstream's refusal of the pace",
-    ),
+    "429": (rate_limited, "HTTP 429, upstream's refusal of the pace"),
     "401": (unauthorized, "HTTP 401, the key refused"),
     "403 quota": (quota_spent, "HTTP 403 naming the quota"),
+    "500": (
+        lambda: recorded("get", "count_cl_code_h6"),
+        "HTTP 500, a server error that this request does not probe",
+    ),
     "503": (server_error, "HTTP 503, a server error that this request does not probe"),
 }
-"""Each answer that ends a run at any request with the key, and the reason its last line
-gives. The 429 and the 401 are recordings of ``data/v1/get`` served at another request
+"""Each answer that ends a run at a request with the key, and the reason its last line gives. The
+429, the 401 and the 500 are recordings of ``data/v1/get`` served at another request
 (conventions §10, kind 3)."""
 
 
-@pytest.mark.parametrize("stop", list(STOPS))
+@pytest.mark.parametrize(
+    ("stop", "keyed"),
+    [*((stop, True) for stop in STOPS), ("403 quota", False), ("500", False), ("503", False)],
+)
 def test_the_run_stops_after_an_answer_that_ends_it(
-    stop: str, upstream: Upstream, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    stop: str,
+    keyed: bool,
+    upstream: Upstream,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """The answer that ends the run is kept with its line, and no request follows it: the
-    run returns 1, its last line naming the requests sent and the reason."""
+    run returns 1, its last line naming the requests sent and the reason. A 429 and a 401 end it
+    at a request with the key alone, the others at one without it too."""
     answer, reason = STOPS[stop]
-    number = 3  # getMBS in T35, with the key
-    request = values.REQUESTS[number - 1]
-    upstream.answers = {f"{request.wrapper}/{request.case}": answer()}
+    number = 3
+    change(monkeypatch, number, keyed=keyed)
+    upstream.answers = {number: answer()}
     assert values.main(["--keep", str(tmp_path)]) == 1
     assert len(upstream.sent) == number
     assert len(manifest(tmp_path)) == number
-    assert manifest(tmp_path)[-1][2] == "get_mbs/us_and_jp_2022_t35.json"
+    assert manifest(tmp_path)[-1][2] == "preview/ch_exports_2021.json"
     assert kept(tmp_path, number).exists()
     assert not kept(tmp_path, number + 1).exists()
     last = capsys.readouterr().out.splitlines()[-1]
-    assert last == f"stopped after {number} requests, {number} with the key: Stop: {reason}"
+    assert last == f"stopped after 3 requests, {int(keyed)} with the key: Stop: {reason}"
 
 
 def test_a_401_without_the_key_is_kept_and_the_run_goes_on(
@@ -581,14 +639,12 @@ def test_a_401_without_the_key_is_kept_and_the_run_goes_on(
 ) -> None:
     """With the key, an HTTP 401 refuses the key and ends a run; without it, it is an answer,
     which says that the operation needs one."""
-    number = 5  # the keyless getMBS
-    request = values.REQUESTS[number - 1]
-    assert not request.keyed
-    upstream.answers = {f"{request.wrapper}/{request.case}": unauthorized()}
+    number = 5
+    upstream.answers = {number: unauthorized()}
     assert values.main(["--keep", str(tmp_path)]) == 0
     assert len(upstream.sent) == values.LIMIT
     assert manifest(tmp_path)[number - 1][3:5] == ["no key", "401"]
-    assert capsys.readouterr().out.splitlines()[-1] == "sent 12 requests, 9 with the key"
+    assert capsys.readouterr().out.splitlines()[-1] == "sent 10 requests, 0 with the key"
 
 
 def test_the_run_stops_at_a_failure_in_transit(
@@ -598,15 +654,14 @@ def test_the_run_stops_at_a_failure_in_transit(
 
     The failure is an input of the test, not an answer from UN Comtrade.
     """
-    number = 7  # a keyless request, after four with the key and two without
-    request = values.REQUESTS[number - 1]
-    upstream.answers = {f"{request.wrapper}/{request.case}": httpx.ConnectError("refused")}
+    number = 7
+    upstream.answers = {number: httpx.ConnectError("refused")}
     assert values.main(["--keep", str(tmp_path)]) == 1
     assert len(upstream.sent) == number
     assert len(manifest(tmp_path)) == number - 1
     assert not kept(tmp_path, number).exists()
     last = capsys.readouterr().out.splitlines()[-1]
-    assert last.startswith(f"stopped after {number} requests, 4 with the key: TransportError: ")
+    assert last.startswith(f"stopped after {number} requests, 0 with the key: TransportError: ")
 
 
 def test_the_run_stops_at_its_limit_before_sending(
@@ -616,15 +671,15 @@ def test_the_run_stops_at_its_limit_before_sending(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A list longer than ``LIMIT``, one request more than the run's own, is sent up to it: the
-    thirteenth is never sent, and the run returns 1."""
+    eleventh is never sent, and the run returns 1."""
     planned = list(values.REQUESTS)
-    more = dataclasses.replace(planned[0], case="one_more", params={"period": "2021"})
+    more = dataclasses.replace(planned[0], case="one_more", params={"period": "2017"})
     monkeypatch.setattr(values, "REQUESTS", (*planned, more))
     assert values.main(["--keep", str(tmp_path)]) == 1
     assert [case_of(sent) for sent in upstream.sent] == planned
     assert len(manifest(tmp_path)) == values.LIMIT
     assert capsys.readouterr().out.splitlines()[-1] == (
-        "stopped after 12 requests, 9 with the key: Stop: the limit of 12 requests, 12 sent"
+        "stopped after 10 requests, 0 with the key: Stop: the limit of 10 requests, 10 sent"
     )
 
 
@@ -636,12 +691,21 @@ def test_a_folder_that_holds_a_run_is_refused(upstream: Upstream, tmp_path: Path
     assert upstream.sent == []
 
 
+def test_this_run_needs_no_key(
+    upstream: Upstream, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No request of this run sends the key, so it runs whole without its variable."""
+    monkeypatch.delenv(API_KEY_ENV)
+    assert values.main(["--keep", str(tmp_path)]) == 0
+    assert len(upstream.sent) == values.LIMIT
+
+
 def test_a_run_with_a_keyed_request_needs_the_key(
     upstream: Upstream, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A run that sends the key checks its variable by name before it starts, and nine
-    requests of this one send it: without the variable nothing is sent, the keyless ones
-    neither, and no folder is made."""
+    """A run that sends the key checks its variable by name before it starts: without it
+    nothing is sent, the keyless requests neither, and no folder is made."""
+    monkeypatch.setattr(values, "KEYED", 1)
     monkeypatch.delenv(API_KEY_ENV)
     with pytest.raises(SystemExit, match=f"^{API_KEY_ENV} is not set; nothing was sent$"):
         values.main(["--keep", str(tmp_path / "run")])
@@ -649,7 +713,7 @@ def test_a_run_with_a_keyed_request_needs_the_key(
     assert not (tmp_path / "run").exists()
 
 
-# The pace, against a local server.
+# The waits in earnest, against a local server.
 
 SLOW = 1.0
 """How long the local server takes to answer, in seconds: a wait counted from the start of
@@ -658,7 +722,7 @@ a request would leave the next one that much closer to its answer."""
 
 class SlowUpstream(BaseHTTPRequestHandler):
     """A server on this machine that answers each request after ``SLOW`` seconds, keeping when
-    each arrived and when its answer went out.
+    each arrived and when its answer's body went out, by the ``clock`` that a test reads.
 
     NOT RECORDED at these requests: each is answered with the recorded answer of
     ``data/v1/get`` to Switzerland's 2023 exports to North Korea (408), which counts 0, its
@@ -667,48 +731,70 @@ class SlowUpstream(BaseHTTPRequestHandler):
     """
 
     answer: ClassVar[FixtureResponse] = recorded("get", "ch_kp_exports_2023_totals")
+    clock: ClassVar[Callable[[], float]] = time.monotonic
     arrived: ClassVar[list[float]] = []
     answered: ClassVar[list[float]] = []
 
     def do_GET(self) -> None:
-        self.arrived.append(time.monotonic())
+        self.arrived.append(type(self).clock())
         time.sleep(SLOW)
         self.send_response_only(self.answer.status)
         for name, value in self.answer.headers:
             self.send_header(name, value)
         self.send_header("Content-Length", str(len(self.answer.content)))
         self.end_headers()
+        self.answered.append(type(self).clock())  # before the client can have read the body's end
         self.wfile.write(self.answer.content)
         self.wfile.flush()
-        self.answered.append(time.monotonic())
 
     def log_message(self, format: str, *args: Any) -> None:
         """Print nothing."""
 
 
-@pytest.mark.network
-@pytest.mark.rate_limited
-def test_the_run_waits_its_pace_after_each_answer(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The next request leaves ``PACE``, 3 s, after a slow answer came back, whatever pace the
-    client keeps of its own: the HTTP 429 "Rate limit is exceeded. Try again in 1 seconds."
-    came back 0.26 s after the answer before it
-    (``tests/fixtures/get/count_cl_code_h1_ch_2000_rate_limited.json``)."""
+@pytest.fixture
+def slow_upstream(monkeypatch: pytest.MonkeyPatch) -> Iterator[type[SlowUpstream]]:
+    """The local server, which the script's client is pointed at, its hooks and its limiter the
+    package's own."""
     SlowUpstream.arrived.clear()
     SlowUpstream.answered.clear()
     server = ThreadingHTTPServer(("127.0.0.1", 0), SlowUpstream)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    try:
-        local = dataclasses.replace(config, base_url=f"http://127.0.0.1:{server.server_port}")
-        monkeypatch.setattr(values, "client", AsyncClient(local, auth=auth))
-        run = values.Run(tmp_path)
-        run.send(values.REQUESTS[0])
-        run.send(values.REQUESTS[1])
-    finally:
-        server.shutdown()
-        server.server_close()
-    assert len(SlowUpstream.arrived) == 2
-    assert values.PACE == 3.0
-    assert SlowUpstream.arrived[1] - SlowUpstream.answered[0] >= 3.0
+    local = dataclasses.replace(config, base_url=f"http://127.0.0.1:{server.server_port}")
+    monkeypatch.setattr(values, "client", AsyncClient(local, auth=auth))
+    yield SlowUpstream
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.mark.network
+@pytest.mark.rate_limited
+def test_the_client_holds_the_second_request_of_a_pair_at_its_own_gap(
+    slow_upstream: type[SlowUpstream], tmp_path: Path
+) -> None:
+    """The case of the live tests: the tariff-line preview leaves 1.5 s after the data preview's
+    slow answer ended, by the client's clock, and the run adds no wait of its own, which would be
+    ``PACE``."""
+    run = values.Run(tmp_path)
+    run.send(values.REQUESTS[0])
+    run.send(values.REQUESTS[1])
+    [first, second] = slow_upstream.arrived
+    assert first < slow_upstream.answered[0]
+    assert GAP <= second - slow_upstream.answered[0] < values.PACE
+
+
+@pytest.mark.network
+@pytest.mark.rate_limited
+def test_the_run_waits_its_pace_after_an_answer(
+    slow_upstream: type[SlowUpstream], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second pair's tariff-line preview leaves ``PACE``, 3 s by the script's clock, after the
+    slow answer came back, whatever pace the client keeps of its own: the HTTP 429 "Rate limit is
+    exceeded. Try again in 1 seconds." came back 0.26 s after the answer before it
+    (``tests/fixtures/get/count_cl_code_h1_ch_2000_rate_limited.json``)."""
+    monkeypatch.setattr(slow_upstream, "clock", values.now)
+    run = values.Run(tmp_path)
+    run.send(values.REQUESTS[2])
+    run.send(values.REQUESTS[3])
+    assert len(slow_upstream.arrived) == 2
+    assert slow_upstream.arrived[1] - slow_upstream.answered[0] >= values.PACE == 3.0
