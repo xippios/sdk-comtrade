@@ -523,12 +523,20 @@ def _spec() -> dict[str, Any]:
 def _value_list(
     name: str, endpoint: str, fetched: datetime, note: str, records: Records
 ) -> PackagedList:
-    """The packaged list ``name``; a record its model in ``PACKAGED_LISTS`` refuses stops it."""
+    """The packaged list ``name``, each of its ``records`` read by its model in ``PACKAGED_LISTS``.
+
+    Raises:
+        SystemExit: The model does not give a record back as it is. The message names the
+            record's position in the list and the keys and no value, as that of ``_rows`` does.
+    """
     model = PACKAGED_LISTS[name]
-    for record in records:
+    for position, record in enumerate(records, start=1):
         dumped = parse(model, record, source=SOURCE, endpoint=endpoint).dump_upstream()
-        if {key: dumped.get(key) for key in record} != record:
-            raise SystemExit(f"{name}: a record does not fit {model.__name__}: {record}")
+        if unfit := [key for key, value in record.items() if dumped.get(key) != value]:
+            raise SystemExit(
+                f"{name}: record {position} of {len(records)} does not fit {model.__name__} "
+                f"at {unfit}"
+            )
     return PackagedList(param=name, endpoint=endpoint, fetched=fetched, note=note, records=records)
 
 
