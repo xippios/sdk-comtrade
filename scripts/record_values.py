@@ -13,6 +13,11 @@ sent it 1.5 s after the end of that answer. They are five pairs, 10 requests:
 - ``previewTariffline`` and then ``preview`` at the client's gap.
 - ``preview`` after itself, and ``previewTariffline`` after itself, at the client's gap.
 
+The run was sent while the client held every call back 1.5 s, and its answers stand in
+``docs/upstream/OBSERVED.md``, "A preview 1.5 s after an answer of `preview` draws HTTP 429". By
+them the client now holds a preview back 3 s after a preview (``_client.PREVIEW_GAP``), so the pairs
+at the client's gap would ask at 3 s now, as the second one does.
+
 Each request is the query of its preview's live test, which a recording answers for 2023, in a
 year of its own from 2018 to 2022: one reporter, one partner, one period and one product code, so
 each answer is small. That the gateway counts a request alike whatever its year is an assumption.
@@ -26,9 +31,10 @@ most 10 attempts, none of them a call of the key's daily quota. A run that sends
 Each request waits from the end of the answer before it, as its ``after`` says:
 
 - ``"gap"``: the run adds nothing, and the client's own ``answer_gap`` alone holds the request
-  back, 1.5 s by the client's clock, as it holds a caller's: ``send_once`` passes the client's
-  ``before_request`` and its ``observe`` as any request does (sdk-core ADR-0037, decision 6).
-- ``"pace"``: ``PACE``, 3 s, whatever pace the client keeps of its own.
+  back, a preview after a preview 3 s by the client's clock, as it holds a caller's: ``send_once``
+  passes the client's ``before_request`` and its ``observe`` as any request does (sdk-core
+  ADR-0037, decision 6).
+- ``"pace"``: ``PACE``, 3 s, and no sooner than the client's own gap lets it go.
 - ``"window"``: ``WINDOW``, 90 s, before the first request of a pair, so that no pair is refused
   for what the one before it spent.
 
@@ -227,10 +233,11 @@ def now() -> float:
 def wait_of(request: Request) -> float:
     """The wait that ``request.after`` names, in seconds from the end of the answer before it.
 
-    It is the wait asked for, by the client's clock for ``"gap"``, and no measured time.
+    It is the wait asked for, by the client's clock for ``"gap"``, and no measured time. Each
+    request of this run at ``"gap"`` is a preview that follows a preview.
     """
     waits: dict[After, float] = {
-        "gap": _client.answer_gap.seconds, "pace": PACE, "window": WINDOW,
+        "gap": _client.answer_gap.preview_seconds, "pace": PACE, "window": WINDOW,
     }  # fmt: skip
     return waits[request.after]
 

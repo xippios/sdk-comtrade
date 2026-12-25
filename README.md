@@ -394,8 +394,12 @@ call per second and 500 calls per day, and `countOnly` calls count. The client s
 with the key or without, no sooner than 1.5 s after the end of the answer before it, since
 upstream's gateway refuses some calls spaced exactly 1 s apart and one that follows a slow
 answer closely, and it retries no sooner than 1.5 s after an HTTP 429, a server error or a
-failure in transit. Of calls made at once, which go out in no set order, the next goes 1.5 s
-after the start of one whose answer is still to come. Beside another call's retry the client
+failure in transit. The data preview and the tariff-line preview keep 3 s between them:
+`get_data_preview` and `get_tariffline_data_preview` send no sooner than 3 s after the end of the
+last answer to either, since the gateway refused a preview 1.5 s after an answer to
+`get_data_preview` and answered one 3 s after it (`docs/upstream/OBSERVED.md`). Of calls made at
+once, which go out in no set order, the next goes 1.5 s, and a preview after a preview 3 s, after
+the start of one whose answer is still to come. Beside another call's retry the client
 keeps the 1.5 s between the starts of the two alone, so either can follow the other's answer
 closely. The client counts no calls, so the daily quota is yours to track:
 once upstream answers that it is spent, the client sends no keyed call until the time
