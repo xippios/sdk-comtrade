@@ -76,9 +76,10 @@ The gateway refused a call to ``public/v1/preview`` or ``public/v1/previewTariff
 1.5 s after an answer of ``preview``, and answered one that left 3 s after it
 (``docs/upstream/OBSERVED.md``, "A preview 1.5 s after an answer of `preview` draws HTTP 429").
 No recording shows a shorter wait answered there. An answer of ``previewTariffline`` holds a
-preview back alike. Each preview was answered once at 1.5 s after one, but that answer took longer
-to come than one of ``preview``, so a gateway that counts from a request's arrival would answer
-there too, and refuse a preview after a fast one.
+preview back alike. Each preview was answered once about 1.64 s after one, but in that run such an
+answer took longer to come than one of ``preview``, so a gateway that counts from a request's
+arrival would answer there too. It could refuse a preview after a fast one, which came in another
+recording.
 """
 _PREVIEWS = "/public/v1/preview"
 """What the paths of the two previews start with, and no other operation's."""
