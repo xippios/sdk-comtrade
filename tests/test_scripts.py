@@ -19,7 +19,7 @@ from typing import Any
 import httpx
 import pytest
 import respx
-from pydantic import ConfigDict
+from pydantic import ConfigDict, Field
 from xippios.core import (
     Answer,
     PackagedList,
@@ -31,7 +31,7 @@ from xippios.core import (
 
 from xippios.comtrade import api, tasks
 from xippios.comtrade._client import client
-from xippios.comtrade.models import PartnerArea, ReferenceCode, Reporter
+from xippios.comtrade.models import MotCodeValue, PartnerArea, ReferenceCode, Reporter
 from xippios.comtrade.params import PACKAGE, PACKAGED_LISTS, PACKAGED_TABLES
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -447,6 +447,39 @@ def test_a_code_list_stops_where_its_row_model_changes_a_value(
     _hand_rows(monkeypatch, [{"id": "A", "text": "Annual"}, {"id": "M", "text": "Monthly "}])
     with pytest.raises(SystemExit, match=r"Frequency\.json: .+ \['text'\] in row 2 of 2"):
         reference.from_file("freqCode")
+
+
+class _StrippedMotCodeValue(MotCodeValue):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+
+class _WordlessMotCodeValue(UpstreamModel):
+    mot_code: str = Field(validation_alias="motCode")
+
+
+@pytest.mark.parametrize(
+    ("model", "position"),
+    [(_StrippedMotCodeValue, 2), (_WordlessMotCodeValue, 1)],
+    ids=["a-text-it-strips", "a-key-it-lacks"],
+)
+def test_a_code_list_stops_where_its_own_model_does_not_keep_a_record(
+    monkeypatch: pytest.MonkeyPatch, model: type[UpstreamModel], position: int
+) -> None:
+    """A record that the list's model does not give back as it is stops the build.
+
+    The rows pass their row model, ``ReferenceCode``, and the list's own model strips the
+    padded text of the second record, or has no field for the text of the first. The message
+    names the list, the record's position, the model and the keys and never the record, since
+    the nightly run fetches ``motCode`` through the same build and its log is public
+    (conventions §10).
+    """
+    monkeypatch.setitem(reference.PACKAGED_LISTS, "motCode", model)
+    _hand_rows(monkeypatch, [{"id": "0", "text": "All"}, {"id": "1000", "text": "Air "}])
+    with pytest.raises(SystemExit) as stopped:
+        reference.from_file("motCode")
+    assert str(stopped.value) == (
+        f"motCode: record {position} of 2 does not fit {model.__name__} at ['text']"
+    )
 
 
 def test_refresh_reference_sends_no_key(
