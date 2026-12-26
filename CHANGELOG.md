@@ -4,6 +4,84 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/) (pre-1.0: breaking changes bump the minor).
 
+## [0.5.1] - 2026-12-26
+
+### Added
+
+- `get_mbs` and its keyless twin `get_mbs_preview`, the time series of the Monthly Bulletin of
+  Statistics, `data/v1/getMBS` and `public/v1/getMBS`: the total trade of `T35` and the
+  conversion factors of `T38`, a row for each country, trade flow and period, as `MbsRecord`.
+  `series_type` names the series, which `get_mbs` requires and `get_mbs_preview` may leave out.
+  `year`, `country_code` and `period` take lists, and a value that upstream's documents do not
+  list is refused before the call.
+  (https://github.com/xippios/sdk-comtrade/issues/43)
+- `get_trade_matrix`, the trade matrix of `data/v1/getTradeMatrix`: a year's trade in the
+  classification `"TM"`, as the `TradeDataRecord` of `get_data`, with one keyed request where
+  `get_data` with `cl_code="TM"` reads the same rows with two. It takes years, at most 12 a
+  call, and the flows `"M"` and `"X"`, and refuses a month and another frequency, flow or
+  classification before the call. An answer of 100,000 rows carries a note that it may be cut.
+  (https://github.com/xippios/sdk-comtrade/issues/43)
+- `get_suv`, the standard unit values of `data/v1/getSUV`: a row for each product code, trade
+  flow, year and quantity unit, `suv` with its range from `uv_min` to `uv_max`, as
+  `SuvRecord`. It takes years, at most 12 a call, the flows `"M"` and `"X"` and one
+  `qty_unit_code`, and refuses a month and every other flow before the call, since UN Comtrade
+  answered a month and `RX` with no row. A product code is checked against its classification
+  file, and an answer of 100,000 rows carries a note that it may be cut.
+  (https://github.com/xippios/sdk-comtrade/issues/43)
+
+### Changed
+
+- `scripts/record_values.py` asks UN Comtrade one preview straight after another,
+  `public/v1/preview` and `public/v1/previewTariffline` in five pairs, 10 requests without the
+  key, so that the client's pace between them can follow recorded answers. An HTTP 429 to a
+  request without the key is kept as its answer and the run goes on, and each row of the run's
+  manifest gives the seconds from the end of the answer before it to the end of its own. No task
+  changes with it.
+  (https://github.com/xippios/sdk-comtrade/issues/138)
+- The tests mark three recorded answers that they change in memory as served at another request
+  than their recording's too, and one input of a test as no answer from UN Comtrade, as the
+  family's conventions ask. Nothing changes for a caller.
+  (sdk-core ADR-0064, https://github.com/xippios/sdk-comtrade/issues/135)
+- `scripts/record_values.py` asked UN Comtrade the unit values, the trade matrix and the MBS
+  series, `getSUV`, `getTradeMatrix` and both `getMBS`, in one run of 12 requests, 9 of them with
+  the key, so that their wrappers follow recorded answers. No task changes with it.
+  (https://github.com/xippios/sdk-comtrade/issues/43)
+- `scripts/refresh_reference.py` compares each value that it writes with the row UN Comtrade
+  served and stops, before a write, where a row model changed one, a padded text stripped or
+  a date cut say. The nightly run of `live.yml` fetches through the same code, so such a row
+  fails it, named by its position and its keys and never by a value, since that log is
+  public. The four flags that `TradeDataItems.json` serves as the texts `"True"` and
+  `"False"` stay booleans in the packaged table.
+  (https://github.com/xippios/sdk-comtrade/issues/41)
+
+### Fixed
+
+- The client sends a call to `get_data_preview` or `get_tariffline_data_preview` no sooner than
+  3 s after the end of the last answer to either, where any other call waits 1.5 s. UN Comtrade
+  answered a preview 3 s after an answer of `public/v1/preview` and refused one 1.5 s after it
+  with HTTP 429, and `get_tariffline_data_preview` straight after `get_data_preview` then sent
+  its request twice. A retry waits its own delay.
+  (https://github.com/xippios/sdk-comtrade/issues/138,
+  https://github.com/xippios/sdk-comtrade/issues/143)
+- The refusal of a 13th period by `get_tariffline_data` says that 12 is what the package sends
+  in one call and that no recording shows UN Comtrade's answer to a 13th there, where it gave
+  12 as UN Comtrade's limit. The new `get_suv` and `get_trade_matrix` refuse one in the same
+  words, and `count_data` and `get_trade_balance`, whose operations were recorded refusing a
+  13th, keep theirs.
+  (https://github.com/xippios/sdk-comtrade/issues/133)
+- The client sends a call, with the key or without, no sooner than 1.5 s after the end of the
+  answer before it, where it spaced the starts of its requests alone, so a call that followed a
+  slow answer closely could draw HTTP 429 and its retry spend one more call of the daily quota.
+  A retry waits at least as long: 1.5 to 3 s before the first and 10.5 to 21 s over the three
+  that a call makes at most, where core's default is 0.25 to 0.5 s and 1.75 to 3.5 s. A keyed
+  call that waits out the gap while an answer says that the daily quota is spent is refused with
+  `RateLimitError` and not sent.
+  (sdk-core ADR-0037, https://github.com/xippios/sdk-comtrade/issues/115)
+- The `note` of a packaged list that the reference script both cuts to the spec's enum and
+  reconciles with the spec names the rows left out beside the exceptions, where the
+  reconciliation dropped them. No packaged list is both today, so no shipped `note` changes.
+  (https://github.com/xippios/sdk-comtrade/issues/82)
+
 ## [0.5.0] - 2026-12-05
 
 ### Added
